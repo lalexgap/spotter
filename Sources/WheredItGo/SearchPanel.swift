@@ -110,7 +110,6 @@ final class SearchPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     private func open() {
         windows = WindowList.current()
         field.stringValue = ""
-        snapshots = [:]
         allow.title = WindowAccess.isAllowed
             ? "Allow Screen Recording to show the selected window on top…"
             : "Allow access to search titles and jump to the exact window…"
@@ -126,6 +125,7 @@ final class SearchPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
 
     private func close() {
         snapshotTask?.cancel()
+        snapshots = [:]
         beacon.hide()
         panel.orderOut(nil)
     }

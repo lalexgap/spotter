@@ -53,7 +53,7 @@ enum WindowList {
                   bounds.width >= 60, bounds.height >= 60
             else { return nil }
 
-            let spaces = CGSCopySpacesForWindows(connection, 7, [id] as CFArray)?.takeRetainedValue() as? [Int] ?? []
+            let spaces = Self.spaces(of: id, connection)
             let place: FoundWindow.Place
             if depth[id] != nil { place = .visible }
             else if spaces.isEmpty { return nil }
@@ -70,19 +70,22 @@ enum WindowList {
                 element: nil, frame: frame, place: place, screen: screen(for: frame) ?? primary)
         }
 
-        let access = WindowAccess.entries(for: windows)
+        let (access, answered) = WindowAccess.entries(for: windows)
         for index in windows.indices {
             guard let entry = access[windows[index].id] else { continue }
             windows[index].element = entry.element
             if let title = entry.title, !title.isEmpty { windows[index].title = title }
-            if entry.isMinimized { windows[index].place = .minimized }
+            if entry.isMinimized == true { windows[index].place = .minimized }
         }
         // Apps also keep invisible windows around, such as ones they closed but hold on to.
+        // Only drop a window when its app answered and didn't account for it.
         windows.removeAll { window in
+            guard answered.contains(window.app.processIdentifier) else { return false }
+            let entry = access[window.id]
             switch window.place {
             case .visible: return false
-            case .minimized: return WindowAccess.isAllowed && access[window.id]?.isMinimized != true
-            case .hidden: return WindowAccess.isAllowed && access[window.id] == nil
+            case .minimized: return entry == nil || entry?.isMinimized == false
+            case .hidden: return entry == nil && !showingSpaces.isDisjoint(with: spaces(of: window.id, connection))
             case .otherDesktop:
                 var ordered: UInt8 = 1
                 _ = isOrderedIn?(connection, window.id, &ordered)
@@ -140,6 +143,10 @@ enum WindowList {
             return shared.width * shared.height
         }
         return NSScreen.screens.max { overlap($0) < overlap($1) }
+    }
+
+    private static func spaces(of window: CGWindowID, _ connection: Int32) -> [Int] {
+        CGSCopySpacesForWindows(connection, 7, [window] as CFArray)?.takeRetainedValue() as? [Int] ?? []
     }
 
     private static func currentSpaces(_ connection: Int32) -> Set<Int> {

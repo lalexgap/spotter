@@ -19,7 +19,8 @@ enum WindowAccess {
     struct Entry {
         let element: AXUIElement
         let title: String?
-        let isMinimized: Bool
+        /// Nil when the app didn't say.
+        let isMinimized: Bool?
     }
 
     static var isAllowed: Bool { AXIsProcessTrusted() }
@@ -33,18 +34,21 @@ enum WindowAccess {
     /// An app's own list leaves out windows on other desktops, except its main one, so keep any seen earlier.
     private static var known: [CGWindowID: AXUIElement] = [:]
 
-    static func entries(for windows: [FoundWindow]) -> [CGWindowID: Entry] {
-        guard isAllowed else { return [:] }
+    /// Also says which apps answered, because a frozen app's windows are still real.
+    static func entries(for windows: [FoundWindow]) -> (entries: [CGWindowID: Entry], answered: Set<pid_t>) {
+        guard isAllowed else { return ([:], []) }
         let apps = Array(Dictionary(grouping: windows, by: \.app.processIdentifier))
         let remembered = known
         let lock = NSLock()
         var entries: [CGWindowID: Entry] = [:]
+        var answered: Set<pid_t> = []
         // In parallel with a short timeout, so one frozen app can't hold up the finder.
         DispatchQueue.concurrentPerform(iterations: apps.count) { index in
             let (pid, windows) = apps[index]
             let app = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(app, 0.3)
             guard let listed = value(kAXWindowsAttribute, of: app) as? [AXUIElement] else { return }
+            _ = lock.withLock { answered.insert(pid) }
             var elements = mainWindow(of: app)
             for window in windows where elements[window.id] == nil { elements[window.id] = remembered[window.id] }
             for element in listed {
@@ -53,17 +57,17 @@ enum WindowAccess {
             }
             for (id, element) in elements {
                 let title = value(kAXTitleAttribute, of: element) as? String
-                let isMinimized = value(kAXMinimizedAttribute, of: element) as? Bool ?? false
+                let isMinimized = value(kAXMinimizedAttribute, of: element) as? Bool
                 lock.withLock { entries[id] = Entry(element: element, title: title, isMinimized: isMinimized) }
             }
         }
         let open = Set(windows.map(\.id))
         known = known.filter { open.contains($0.key) }.merging(entries.mapValues(\.element)) { _, new in new }
-        return entries
+        return (entries, answered)
     }
 
     static func bringForward(_ window: FoundWindow) {
-        if window.place == .hidden { window.app.unhide() }
+        if window.app.isHidden { window.app.unhide() }
         if let element = window.element, window.place == .minimized {
             AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
         }
@@ -79,10 +83,11 @@ enum WindowAccess {
         } else {
             // Focusing it can make it the app's main window, which gives it an element.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                let main = mainWindow(of: AXUIElementCreateApplication(window.app.processIdentifier))
-                if let element = main[window.id] {
+                let app = AXUIElementCreateApplication(window.app.processIdentifier)
+                AXUIElementSetMessagingTimeout(app, 0.3)
+                if let element = mainWindow(of: app)[window.id] {
                     raise(element)
-                } else if let url = window.app.bundleURL {
+                } else if window.place != .visible, let url = window.app.bundleURL {
                     // What a Dock click does: goes to the app, if not to this exact window.
                     NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
                 }

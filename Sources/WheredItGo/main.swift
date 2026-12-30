@@ -45,16 +45,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             useShortcut(previous)
             let alert = NSAlert()
-            alert.messageText = "macOS won't allow \(chosen.label)"
-            alert.informativeText = "Your shortcut is still \(previous.label)."
+            alert.messageText = "\(chosen.label) is taken"
+            alert.informativeText = "Another app or macOS is using it. Your shortcut is still \(previous.label)."
             _ = alert.runTakingKeys()
         }
     }
 
     @discardableResult
     private func useShortcut(_ shortcut: Shortcut) -> Bool {
-        findItem.title = "Find a Window (\(shortcut.label))"
-        return hotKey.register(shortcut)
+        let registered = hotKey.register(shortcut)
+        findItem.title = "Find a Window (\(shortcut.label)\(registered ? "" : " is taken"))"
+        return registered
     }
 }
 

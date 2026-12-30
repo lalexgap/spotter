@@ -2,7 +2,7 @@
 
 A Mac menu bar app that finds a lost window. Press Control-Option-W and type an app's name or a window's title. The window lights up on whichever monitor it is on, and Return brings it forward.
 
-It also switches windows the way Command-Tab switches apps. Hold Option and press Tab to step through every window, most recently used first, then let go to switch. Shift goes backward, the arrow keys move around, and Escape cancels. A quick Option-Tab goes straight back to the window you used last, even on another desktop.
+It also switches windows the way Command-Tab switches apps. Hold Option and press Tab to step through your windows, most recently used first, then let go to switch. With more windows open than fit on the screen, it shows the most recent. Shift goes backward, the arrow keys move around, and Escape cancels. A quick Option-Tab goes straight back to the window you used last, even on another desktop.
 
 To use other shortcuts, choose Change Shortcut from the menu bar icon.
 

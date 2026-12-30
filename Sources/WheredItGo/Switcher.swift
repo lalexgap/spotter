@@ -38,6 +38,11 @@ final class Switcher: NSObject, NSWindowDelegate {
         for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification] {
             workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.noteOrder() }
         }
+        // Nothing announces a click on another window of the app in front, and by the next opening the windows may
+        // be stacked as before. Watching for clicks takes no permission. The window comes forward a moment later.
+        NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self?.noteOrder() }
+        }
         noteOrder()
     }
 
@@ -213,7 +218,7 @@ private final class GridView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         // The panel's material lets a bright window behind it wash out the text, so steady it.
         NSColor.windowBackgroundColor.withAlphaComponent(0.6).setFill()
-        bounds.fill()
+        NSBezierPath(roundedRect: bounds, xRadius: 16, yRadius: 16).fill()
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
         for (index, window) in windows.enumerated() {

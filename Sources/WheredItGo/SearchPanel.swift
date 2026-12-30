@@ -1,7 +1,7 @@
 import AppKit
 
 /// Takes typing without making Where'd It Go the active app.
-private final class KeyPanel: NSPanel {
+final class KeyPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
@@ -92,7 +92,7 @@ final class SearchPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
         ])
     }
 
-    private static func roundedMask(radius: CGFloat) -> NSImage {
+    static func roundedMask(radius: CGFloat) -> NSImage {
         let side = radius * 2 + 1
         let mask = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
             NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
@@ -185,14 +185,7 @@ final class SearchPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
 
     private func bringForward(_ window: FoundWindow) {
         close()
-        if WindowAccess.isAllowed {
-            WindowAccess.bringForward(window)
-        } else if window.place != .visible, let url = window.app.bundleURL {
-            // Reopening is what a Dock click does: it restores a minimized window or switches desktop.
-            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
-        } else {
-            window.app.activate(options: .activateAllWindows)
-        }
+        WindowAccess.bringForward(window)
     }
 
     @objc private func allowAccess() {
@@ -246,18 +239,7 @@ final class SearchPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     }
 
     private static func describe(_ window: FoundWindow) -> String {
-        window.tab == nil ? place(of: window) : "Tab · \(place(of: window))"
-    }
-
-    private static func place(of window: FoundWindow) -> String {
-        switch window.place {
-        case .visible:
-            let screen = window.screen.localizedName
-            return window.coveredBy.map { "\(screen), behind \($0)" } ?? screen
-        case .minimized: return "Minimized"
-        case .hidden: return "Hidden app"
-        case .otherDesktop: return "\(window.screen.localizedName), another desktop"
-        }
+        window.tab == nil ? window.whereabouts : "Tab · \(window.whereabouts)"
     }
 }
 

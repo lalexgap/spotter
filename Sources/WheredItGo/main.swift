@@ -1,24 +1,62 @@
 import AppKit
 
+/// Something the menu and a shortcut both start. The shortcut is saved between launches.
+private final class Command {
+    let title: String
+    let item = NSMenuItem()
+    let hotKey: HotKey
+    private let savedAs: String
+    private let standard: Shortcut
+
+    init(_ title: String, savedAs: String, standard: Shortcut, action: @escaping () -> Void) {
+        self.title = title
+        self.savedAs = savedAs
+        self.standard = standard
+        hotKey = HotKey(action: action)
+    }
+
+    var shortcut: Shortcut {
+        get {
+            UserDefaults.standard.data(forKey: savedAs)
+                .flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? standard
+        }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: savedAs) }
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    private let hotKey = HotKey()
-    private let findItem = NSMenuItem(title: "Find a Window", action: #selector(findWindow), keyEquivalent: "")
+    private lazy var find = Command("Find a Window", savedAs: "shortcut", standard: .find) { [weak self] in self?.findWindow() }
+    private lazy var switching = Command("Switch Windows", savedAs: "switchShortcut", standard: .switchWindows) { [weak self] in
+        self?.stepSwitcher(1)
+    }
+    /// The switching shortcut with Shift added, which steps backward.
+    private lazy var back = HotKey { [weak self] in self?.stepSwitcher(-1) }
     private lazy var search = SearchPanel()
+    private let switcher = Switcher()
     private let setup = Setup()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem.button?.image = NSImage(systemSymbolName: "dot.radiowaves.left.and.right", accessibilityDescription: "Where'd It Go")
         let menu = NSMenu()
-        findItem.target = self
-        menu.addItem(findItem)
-        menu.addItem(withTitle: "Change Shortcut…", action: #selector(changeShortcut), keyEquivalent: "").target = self
+        find.item.action = #selector(findWindow)
+        switching.item.action = #selector(switchWindows)
+        let change = NSMenuItem(title: "Change Shortcut", action: nil, keyEquivalent: "")
+        change.submenu = NSMenu()
+        for command in [find, switching] {
+            command.item.target = self
+            menu.addItem(command.item)
+            let item = change.submenu!.addItem(withTitle: "\(command.title)…", action: #selector(changeShortcut), keyEquivalent: "")
+            item.target = self
+            item.representedObject = command
+            use(command.shortcut, for: command)
+        }
+        menu.addItem(change)
         menu.addItem(withTitle: "Set Up…", action: #selector(showSetup), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Where'd It Go", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.delegate = self
         statusItem.menu = menu
-        useShortcut(.saved)
 
         // Windows can only be read while their desktop is showing, so read them on each visit.
         _ = WindowList.current()
@@ -40,35 +78,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setup.finderOpened()
     }
 
+    /// From the menu no key is held, so the switcher stays open until a window is chosen.
+    @objc private func switchWindows() { switcher.step(1) }
+
+    private func stepSwitcher(_ by: Int) {
+        switcher.step(by, holding: switching.shortcut.flags.intersection([.control, .option, .command]))
+    }
+
     @objc func showSetup() { setup.show() }
 
-    /// Another app may have let go of the shortcut since it was last asked for.
-    func menuWillOpen(_ menu: NSMenu) { useShortcut(.saved) }
+    /// Another app may have let go of a shortcut since it was last asked for.
+    func menuWillOpen(_ menu: NSMenu) {
+        for command in [find, switching] { use(command.shortcut, for: command) }
+    }
 
-    @objc func changeShortcut() {
-        // Released while asking, so pressing the current shortcut doesn't open the finder.
-        hotKey.unregister()
-        let previous = Shortcut.saved
-        guard let chosen = ShortcutPrompt.run(current: previous) else {
-            useShortcut(previous)
+    func changeFindShortcut() { change(find) }
+
+    @objc private func changeShortcut(_ sender: NSMenuItem) {
+        if let command = sender.representedObject as? Command { change(command) }
+    }
+
+    private func change(_ command: Command) {
+        // All released while asking, so pressing one types it instead of running it.
+        for each in [find, switching] { each.hotKey.unregister() }
+        back.unregister()
+        let previous = command.shortcut
+        let chosen = ShortcutPrompt.run(current: previous)
+        // The others first, so choosing one of theirs counts as taken.
+        for other in [find, switching] where other !== command { use(other.shortcut, for: other) }
+        guard let chosen else {
+            use(previous, for: command)
             return
         }
-        if useShortcut(chosen) {
-            Shortcut.saved = chosen
+        if use(chosen, for: command) {
+            command.shortcut = chosen
         } else {
-            useShortcut(previous)
+            use(previous, for: command)
             let alert = NSAlert()
             alert.messageText = "\(chosen.label) is taken"
-            alert.informativeText = "Another app or macOS is using it. Your shortcut is still \(previous.label)."
+            alert.informativeText = "Something else is using it. Your shortcut is still \(previous.label)."
             _ = alert.runTakingKeys()
         }
     }
 
     @discardableResult
-    private func useShortcut(_ shortcut: Shortcut) -> Bool {
-        let registered = hotKey.register(shortcut)
-        findItem.title = "Find a Window (\(shortcut.label)\(registered ? "" : " is taken"))"
-        setup.shortcut = (shortcut.label, !registered)
+    private func use(_ shortcut: Shortcut, for command: Command) -> Bool {
+        let registered = command.hotKey.register(shortcut)
+        command.item.title = "\(command.title) (\(shortcut.label)\(registered ? "" : " is taken"))"
+        if command === find {
+            setup.shortcut = (shortcut.label, !registered)
+        } else {
+            back.register(Shortcut(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers | NSEvent.ModifierFlags.shift.rawValue,
+                                   key: shortcut.key))
+        }
         return registered
     }
 }

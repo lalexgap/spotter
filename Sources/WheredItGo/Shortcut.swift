@@ -1,23 +1,16 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// The key combination that opens the finder, saved between launches.
+/// A key combination the user can choose.
 struct Shortcut: Codable {
     let keyCode: UInt16
     let modifiers: UInt
     /// The key as shown to the user, such as "W" or "Space".
     let key: String
 
-    static let standard = Shortcut(keyCode: UInt16(kVK_ANSI_W),
-                                   modifiers: NSEvent.ModifierFlags([.control, .option]).rawValue, key: "W")
-
-    static var saved: Shortcut {
-        get {
-            UserDefaults.standard.data(forKey: "shortcut")
-                .flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? standard
-        }
-        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: "shortcut") }
-    }
+    static let find = Shortcut(keyCode: UInt16(kVK_ANSI_W),
+                               modifiers: NSEvent.ModifierFlags([.control, .option]).rawValue, key: "W")
+    static let switchWindows = Shortcut(keyCode: UInt16(kVK_Tab), modifiers: NSEvent.ModifierFlags.option.rawValue, key: "⇥")
 
     var flags: NSEvent.ModifierFlags { NSEvent.ModifierFlags(rawValue: modifiers) }
 
@@ -44,16 +37,27 @@ extension Shortcut {
     }
 }
 
-/// Registers the shortcut with macOS. Carbon hot keys need no permission.
+/// Registers a shortcut with macOS and runs an action when it is pressed. Carbon hot keys need no permission.
 final class HotKey {
-    private var reference: EventHotKeyRef?
-
-    init() {
+    private static var actions: [UInt32: () -> Void] = [:]
+    private static let handler: Void = {
         var event = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
-            (NSApp.delegate as? AppDelegate)?.findWindow()
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+            var pressed = EventHotKeyID()
+            GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
+                              MemoryLayout<EventHotKeyID>.size, nil, &pressed)
+            HotKey.actions[pressed.id]?()
             return noErr
         }, 1, &event, nil, nil)
+    }()
+
+    private let id: UInt32
+    private var reference: EventHotKeyRef?
+
+    init(action: @escaping () -> Void) {
+        Self.handler
+        id = UInt32(Self.actions.count + 1)
+        Self.actions[id] = action
     }
 
     /// False when macOS refuses the combination or another app holds it for itself alone.
@@ -63,7 +67,7 @@ final class HotKey {
         let modifiers = carbon.filter { shortcut.flags.contains($0.0) }.reduce(0) { $0 | $1.1 }
         func request(_ options: Int) -> Bool {
             unregister()
-            return RegisterEventHotKey(UInt32(shortcut.keyCode), UInt32(modifiers), EventHotKeyID(signature: 0x5749_474F, id: 1),
+            return RegisterEventHotKey(UInt32(shortcut.keyCode), UInt32(modifiers), EventHotKeyID(signature: 0x5749_474F, id: id),
                                        GetApplicationEventTarget(), OptionBits(options), &reference) == noErr
         }
         // When another app holds the combination for itself alone, an ordinary request succeeds but the key

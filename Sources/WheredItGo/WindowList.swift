@@ -46,6 +46,18 @@ struct FoundWindow {
     }
 }
 
+extension FoundWindow {
+    /// Where the window is, in a few words.
+    var whereabouts: String {
+        switch place {
+        case .visible: return coveredBy.map { "\(screen.localizedName), behind \($0)" } ?? screen.localizedName
+        case .minimized: return "Minimized"
+        case .hidden: return "Hidden app"
+        case .otherDesktop: return "\(screen.localizedName), another desktop"
+        }
+    }
+}
+
 enum WindowList {
     /// Every real window, front to back, with windows that are not showing last.
     static func current() -> [FoundWindow] {

@@ -1,2 +1,2 @@
 # Every view in the app lives here.
-^Sources/WheredItGo/.*\.swift$
+^Sources/Spotted/.*\.swift$

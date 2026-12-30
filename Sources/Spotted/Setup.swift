@@ -41,7 +41,7 @@ final class Setup: NSObject, NSWindowDelegate {
 
     override init() {
         super.init()
-        panel.title = "Set Up Where'd It Go"
+        panel.title = "Set Up Spotted"
         panel.level = .floating
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
@@ -118,14 +118,14 @@ final class Setup: NSObject, NSWindowDelegate {
         footer.widthAnchor.constraint(equalToConstant: Self.width - 2 * Self.margin).isActive = true
 
         let stack = NSStackView(views: [
-            text("Where'd It Go already finds windows by app name. Two macOS permissions add the rest. Turn them on now or later.",
+            text("Spotted already finds windows by app name. Two macOS permissions add the rest. Turn them on now or later.",
                  width: Self.width - 2 * Self.margin, color: .secondaryLabelColor),
             row(done: state.access, title: "Window titles",
                 detail: "Search by a window's title and jump to that exact window, not just its app.",
                 button: accessButton,
                 steps: state.active == .access ? Self.accessSteps : [],
                 note: state.active == .access && Self.hasProtectionOverride
-                    ? "macOS warns about everything this permission could allow. Where'd It Go uses it only to read window titles and bring windows forward."
+                    ? "macOS warns about everything this permission could allow. Spotted uses it only to read window titles and bring windows forward."
                     : nil),
             row(done: state.snapshot, title: "Window on top",
                 detail: "Show the selected window above everything while you choose, even when it's buried.",
@@ -154,19 +154,19 @@ final class Setup: NSObject, NSWindowDelegate {
 
     private static let accessSteps = hasProtectionOverride ? [
         "Click **+** under the list of apps.",
-        "Choose **Where'd It Go**.",
+        "Choose **Spotted**.",
         "Click **Override System Protections**. The blue Choose Apps button is the wrong one.",
         "Click **OK** beside each of the five warnings, then **Allow System & App Protection Override**.",
         "Enter your Mac password.",
     ] : [
         "If macOS shows an alert, click **Open System Settings**.",
-        "Turn on **Where'd It Go** in the list.",
+        "Turn on **Spotted** in the list.",
         "Enter your Mac password.",
     ]
 
     private static let snapshotSteps = [
         "If macOS shows an alert, click **Open System Settings**.",
-        "Turn on **Where'd It Go** in the list.",
+        "Turn on **Spotted** in the list.",
         "Enter your Mac password.",
         "If macOS offers **Quit & Reopen**, choose it. Setup comes back by itself.",
         "If macOS then asks about its window picker, click **Allow**.",

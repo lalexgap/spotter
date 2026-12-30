@@ -1,6 +1,6 @@
 import AppKit
 
-/// Takes typing without making Where'd It Go the active app.
+/// Takes typing without making Spotted the active app.
 final class KeyPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }

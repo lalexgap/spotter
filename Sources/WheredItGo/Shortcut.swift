@@ -90,7 +90,14 @@ enum ShortcutPrompt {
             return nil
         }
         defer { monitor.map(NSEvent.removeMonitor) }
-        NSApp.activate(ignoringOtherApps: true)
-        return alert.runModal() == .alertFirstButtonReturn ? chosen : nil
+        return alert.runTakingKeys() == .alertFirstButtonReturn ? chosen : nil
+    }
+}
+
+extension NSAlert {
+    /// macOS often refuses to make a menu bar app active, and an ordinary alert then never gets key presses.
+    func runTakingKeys() -> NSApplication.ModalResponse {
+        window.styleMask.insert(.nonactivatingPanel)
+        return runModal()
     }
 }

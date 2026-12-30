@@ -1,6 +1,9 @@
 import AppKit
 import ScreenCaptureKit
 
+@_silgen_name("CGSHWCaptureWindowList")
+private func CGSHWCaptureWindowList(_ connection: Int32, _ windows: UnsafePointer<CGWindowID>, _ count: Int32, _ options: UInt32) -> Unmanaged<CFArray>?
+
 /// Pictures of windows, so a buried one can be shown on top without moving anything.
 enum Snapshot {
     static var isAllowed: Bool { CGPreflightScreenCaptureAccess() }
@@ -20,7 +23,12 @@ enum Snapshot {
         configuration.height = Int(window.frame.height * scale)
         configuration.showsCursor = false
         configuration.ignoreShadowsSingleWindow = true
-        return try? await SCScreenshotManager.captureImage(
-            contentFilter: SCContentFilter(desktopIndependentWindow: target), configuration: configuration)
+        if let image = try? await SCScreenshotManager.captureImage(
+            contentFilter: SCContentFilter(desktopIndependentWindow: target), configuration: configuration) { return image }
+        // ScreenCaptureKit refuses full-screen windows on another desktop. This undocumented call takes them,
+        // but it crops windows that hang off a screen, so it only fills in.
+        let bestResolution: UInt32 = 1 << 8, ignoreClipShape: UInt32 = 1 << 11
+        let images = CGSHWCaptureWindowList(CGSMainConnectionID(), [window.id], 1, bestResolution | ignoreClipShape)
+        return (images?.takeRetainedValue() as? [CGImage])?.first
     }
 }

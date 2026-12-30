@@ -47,7 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let alert = NSAlert()
             alert.messageText = "macOS won't allow \(chosen.label)"
             alert.informativeText = "Your shortcut is still \(previous.label)."
-            alert.runModal()
+            _ = alert.runTakingKeys()
         }
     }
 

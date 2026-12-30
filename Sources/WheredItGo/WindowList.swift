@@ -3,7 +3,7 @@ import AppKit
 // Undocumented and read-only. Without them, minimized windows and windows on other
 // desktops look the same as the invisible helper windows every app owns.
 @_silgen_name("CGSMainConnectionID")
-private func CGSMainConnectionID() -> Int32
+func CGSMainConnectionID() -> Int32
 @_silgen_name("CGSCopySpacesForWindows")
 private func CGSCopySpacesForWindows(_ connection: Int32, _ mask: Int32, _ windows: CFArray) -> Unmanaged<CFArray>?
 @_silgen_name("CGSCopyManagedDisplaySpaces")

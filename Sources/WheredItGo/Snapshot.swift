@@ -37,6 +37,14 @@ enum Snapshot {
         // but it crops windows that hang off a screen, so it only fills in.
         let bestResolution: UInt32 = 1 << 8, ignoreClipShape: UInt32 = 1 << 11
         let images = CGSHWCaptureWindowList(CGSMainConnectionID(), [window.id], 1, bestResolution | ignoreClipShape)
-        return (images?.takeRetainedValue() as? [CGImage])?.first
+        guard let image = (images?.takeRetainedValue() as? [CGImage])?.first else { return nil }
+        // It always comes back full size, which is a lot to hold on to when a small picture was asked for.
+        guard width != nil, image.width > configuration.width else { return image }
+        let height = image.height * configuration.width / image.width
+        let small = CGContext(data: nil, width: configuration.width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue)
+        small?.interpolationQuality = .high
+        small?.draw(image, in: CGRect(x: 0, y: 0, width: configuration.width, height: height))
+        return small?.makeImage() ?? image
     }
 }

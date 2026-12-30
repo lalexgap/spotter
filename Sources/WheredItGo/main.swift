@@ -123,13 +123,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @discardableResult
     private func use(_ shortcut: Shortcut, for command: Command) -> Bool {
+        // Let go of first, so the backward shortcut never stands in the way of one the user chose.
+        back.unregister()
         let registered = command.hotKey.register(shortcut)
         command.item.title = "\(command.title) (\(shortcut.label)\(registered ? "" : " is taken"))"
-        if command === find {
-            setup.shortcut = (shortcut.label, !registered)
-        } else {
-            back.register(Shortcut(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers | NSEvent.ModifierFlags.shift.rawValue,
-                                   key: shortcut.key))
+        if command === find { setup.shortcut = (shortcut.label, !registered) }
+
+        let (finding, stepping) = command === find ? (shortcut, switching.shortcut) : (find.shortcut, shortcut)
+        let backward = Shortcut(keyCode: stepping.keyCode, modifiers: stepping.modifiers | NSEvent.ModifierFlags.shift.rawValue,
+                                key: stepping.key)
+        // No backward shortcut when Shift is already part of the switching one, or when the finder's is that combination.
+        if backward.modifiers != stepping.modifiers, (backward.keyCode, backward.modifiers) != (finding.keyCode, finding.modifiers) {
+            back.register(backward)
         }
         return registered
     }

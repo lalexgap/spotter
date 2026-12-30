@@ -9,6 +9,7 @@ final class Switcher: NSObject, NSWindowDelegate {
     private var windows: [FoundWindow] = []
     private var isOpen = false
     private var release: Timer?
+    private var reveal: DispatchWorkItem?
     private var pictures: [CGWindowID: CGImage] = [:]
     private var pictureTask: Task<Void, Never>?
     /// Window IDs, most recently in front first. macOS only tells the order of the windows that are showing,
@@ -56,7 +57,7 @@ final class Switcher: NSObject, NSWindowDelegate {
 
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.screens[0]
         let area = screen.visibleFrame
-        let size = grid.fit(windows, within: NSSize(width: area.width * 0.9, height: area.height * 0.85))
+        let size = grid.fit(&windows, within: NSSize(width: area.width * 0.9, height: area.height * 0.85))
         panel.setFrame(NSRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2, width: size.width, height: size.height),
                        display: false)
         grid.frame = background.bounds
@@ -73,7 +74,9 @@ final class Switcher: NSObject, NSWindowDelegate {
         RunLoop.main.add(release, forMode: .common)
         self.release = release
         // A quick tap goes straight to the previous window, so nothing flashes up.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.show() }
+        let reveal = DispatchWorkItem { [weak self] in self?.show() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: reveal)
+        self.reveal = reveal
     }
 
     private func show() {
@@ -87,6 +90,7 @@ final class Switcher: NSObject, NSWindowDelegate {
         isOpen = false
         release?.invalidate()
         release = nil
+        reveal?.cancel()
         pictureTask?.cancel()
         panel.orderOut(nil)
         if switching { WindowAccess.bringForward(windows[grid.selected]) }
@@ -132,16 +136,21 @@ final class Switcher: NSObject, NSWindowDelegate {
         let showing = all.filter { info in
             info[kCGWindowLayer as String] as? Int == 0 && (info[kCGWindowAlpha as String] as? Double ?? 0) > 0
                 && ((info[kCGWindowBounds as String] as? NSDictionary).flatMap(CGRect.init(dictionaryRepresentation:))?.height ?? 0) >= 60
-        }.compactMap { $0[kCGWindowNumber as String] as? CGWindowID }
-        guard let front = showing.first else { return }
+        }.compactMap { info in
+            (info[kCGWindowNumber as String] as? CGWindowID).map { (id: $0, app: info[kCGWindowOwnerPID as String] as? pid_t ?? 0) }
+        }
+        guard let front = showing.first?.id else { return }
         if recent.first != front {
             recent.removeAll { $0 == front }
             recent.insert(front, at: 0)
         }
-        recent += showing.filter { !recent.contains($0) }
-        // Among the showing windows, macOS's order is the truth: it knows about every click.
-        let places = recent.indices.filter { showing.contains(recent[$0]) }
-        for (place, id) in zip(places, showing) { recent[place] = id }
+        recent += showing.map(\.id).filter { !recent.contains($0) }
+        // Among one app's windows, macOS's order is the truth: it knows about clicks that nothing announces.
+        // Across apps it isn't, because switching to an app brings all its windows forward at once.
+        for ids in Dictionary(grouping: showing, by: \.app).values.map({ $0.map(\.id) }) {
+            let places = recent.indices.filter { ids.contains(recent[$0]) }
+            for (place, id) in zip(places, ids) { recent[place] = id }
+        }
         // Closed windows sink to the end and drop off.
         recent = Array(recent.prefix(500))
     }
@@ -167,16 +176,22 @@ private final class GridView: NSView {
     private var pictureHeight: CGFloat { pictureWidth * 0.62 }
 
     /// Lays the windows out, smaller when there are many, and returns the size the grid needs.
-    func fit(_ windows: [FoundWindow], within space: NSSize) -> NSSize {
-        self.windows = windows
-        var width: CGFloat = 240, rows = 1
+    /// Drops the last windows when even the smallest layout has no room for them.
+    func fit(_ windows: inout [FoundWindow], within space: NSSize) -> NSSize {
+        var width: CGFloat = 240, rows = 1, fitting = 1
         repeat {
             cell.width = width
             cell.height = pictureHeight + Self.textHeight + 2 * Self.inset
             columns = max(1, min(windows.count, Int((space.width - 2 * Self.edge) / cell.width)))
             rows = (windows.count + columns - 1) / columns
+            fitting = max(1, Int((space.height - 2 * Self.edge) / cell.height))
             width -= 20
-        } while CGFloat(rows) * cell.height + 2 * Self.edge > space.height && width >= 120
+        } while rows > fitting && width >= 120
+        if rows > fitting {
+            rows = fitting
+            windows = Array(windows.prefix(rows * columns))
+        }
+        self.windows = windows
         needsDisplay = true
         return NSSize(width: CGFloat(columns) * cell.width + 2 * Self.edge, height: CGFloat(rows) * cell.height + 2 * Self.edge)
     }
@@ -196,6 +211,9 @@ private final class GridView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        // The panel's material lets a bright window behind it wash out the text, so steady it.
+        NSColor.windowBackgroundColor.withAlphaComponent(0.6).setFill()
+        bounds.fill()
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
         for (index, window) in windows.enumerated() {

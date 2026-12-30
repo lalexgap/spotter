@@ -1,0 +1,276 @@
+import AppKit
+import Carbon.HIToolbox
+
+/// Steps through every window, most recently used first, the way Command-Tab steps through apps.
+final class Switcher: NSObject, NSWindowDelegate {
+    private let panel = KeyPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    private let background = NSVisualEffectView()
+    private let grid = GridView()
+    private var windows: [FoundWindow] = []
+    private var isOpen = false
+    private var release: Timer?
+    private var reveal: DispatchWorkItem?
+    private var pictures: [CGWindowID: CGImage] = [:]
+    private var pictureTask: Task<Void, Never>?
+    /// Window IDs, most recently in front first. macOS only tells the order of the windows that are showing,
+    /// so this remembers when the others were last in front.
+    private var recent: [CGWindowID] = []
+
+    override init() {
+        super.init()
+        panel.level = .popUpMenu
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hidesOnDeactivate = false
+        panel.animationBehavior = .none
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.delegate = self
+
+        background.material = .menu
+        background.state = .active
+        background.maskImage = SearchPanel.roundedMask(radius: 16)
+        panel.contentView = background
+        background.addSubview(grid)
+        grid.onKey = { [weak self] in self?.key($0) }
+        grid.onChoose = { [weak self] in self?.close(switching: true) }
+
+        let workspace = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification] {
+            workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.noteOrder() }
+        }
+        // Nothing announces a click on another window of the app in front, and by the next opening the windows may
+        // be stacked as before. Watching for clicks takes no permission.
+        NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] _ in self?.noteOrderSoon() }
+        noteOrder()
+    }
+
+    /// For a change of window that nothing announces: a click, or this app bringing forward another window
+    /// of the app already in front. The window comes forward a moment later.
+    func noteOrderSoon() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.noteOrder() }
+    }
+
+    /// Opens on the window used before this one, or moves along when already open.
+    /// Letting go of the `holding` keys switches. With none, the switcher waits for Return or a click.
+    func step(_ by: Int, holding modifiers: NSEvent.ModifierFlags = []) {
+        guard !isOpen else { return move(by) }
+        noteOrder()
+        let found = WindowList.current()
+        recent.removeAll { id in !found.contains { $0.id == id } }
+        let rank = Dictionary(uniqueKeysWithValues: recent.enumerated().map { ($1, $0) })
+        windows = found.enumerated()
+            .sorted { (rank[$0.element.id] ?? .max, $0.offset) < (rank[$1.element.id] ?? .max, $1.offset) }
+            .map(\.element)
+        guard !windows.isEmpty else { return }
+        isOpen = true
+
+        let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.screens[0]
+        let area = screen.visibleFrame
+        let size = grid.fit(&windows, within: NSSize(width: area.width * 0.9, height: area.height * 0.85))
+        panel.setFrame(NSRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2, width: size.width, height: size.height),
+                       display: false)
+        grid.frame = background.bounds
+        // The first window is the one in use, unless the app in front has no window showing.
+        let isInUse = windows[0].place == .visible && windows[0].app == NSWorkspace.shared.frontmostApplication
+        grid.selected = by < 0 ? windows.count - 1 : isInUse && windows.count > 1 ? 1 : 0
+        takePictures(scale: screen.backingScaleFactor)
+
+        guard !modifiers.isEmpty else { return show() }
+        // Asked for rather than listened for, so it works before the panel is showing and needs no permission.
+        let release = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in
+            if !NSEvent.modifierFlags.contains(modifiers) { self?.close(switching: true) }
+        }
+        RunLoop.main.add(release, forMode: .common)
+        self.release = release
+        // A quick tap goes straight to the previous window, so nothing flashes up.
+        let reveal = DispatchWorkItem { [weak self] in self?.show() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: reveal)
+        self.reveal = reveal
+    }
+
+    private func show() {
+        guard isOpen, !panel.isVisible else { return }
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(grid)
+    }
+
+    private func close(switching: Bool) {
+        guard isOpen else { return }
+        isOpen = false
+        release?.invalidate()
+        release = nil
+        reveal?.cancel()
+        pictureTask?.cancel()
+        panel.orderOut(nil)
+        guard switching else { return }
+        WindowAccess.bringForward(windows[grid.selected])
+        noteOrderSoon()
+    }
+
+    func windowDidResignKey(_ notification: Notification) { close(switching: false) }
+
+    private func move(_ by: Int) {
+        grid.selected = (grid.selected + by + windows.count) % windows.count
+    }
+
+    private func key(_ event: NSEvent) {
+        switch Int(event.keyCode) {
+        case kVK_Escape: close(switching: false)
+        case kVK_Return, kVK_Space: close(switching: true)
+        case kVK_RightArrow: move(1)
+        case kVK_LeftArrow: move(-1)
+        case kVK_Tab: move(event.modifierFlags.contains(.shift) ? -1 : 1)
+        case kVK_DownArrow where grid.selected + grid.columns < windows.count: grid.selected += grid.columns
+        case kVK_UpArrow where grid.selected >= grid.columns: grid.selected -= grid.columns
+        default: break
+        }
+    }
+
+    /// Shows the pictures from last time at once, then replaces each with a fresh one.
+    private func takePictures(scale: CGFloat) {
+        pictures = pictures.filter { picture in windows.contains { $0.id == picture.key } }
+        grid.pictures = pictures
+        let windows = windows, width = grid.pictureWidth * scale
+        pictureTask = Task { @MainActor [weak self] in
+            guard let content = await Snapshot.content() else { return }
+            for window in windows {
+                let image = await Snapshot.take(window, from: content, width: width)
+                guard !Task.isCancelled, let self else { return }
+                self.pictures[window.id] = image
+                self.grid.pictures = self.pictures
+            }
+        }
+    }
+
+    private func noteOrder() {
+        let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let showing = all.filter { info in
+            info[kCGWindowLayer as String] as? Int == 0 && (info[kCGWindowAlpha as String] as? Double ?? 0) > 0
+                && ((info[kCGWindowBounds as String] as? NSDictionary).flatMap(CGRect.init(dictionaryRepresentation:))?.height ?? 0) >= 60
+        }.compactMap { info in
+            (info[kCGWindowNumber as String] as? CGWindowID).map { (id: $0, app: info[kCGWindowOwnerPID as String] as? pid_t ?? 0) }
+        }
+        guard let front = showing.first?.id else { return }
+        if recent.first != front {
+            recent.removeAll { $0 == front }
+            recent.insert(front, at: 0)
+        }
+        recent += showing.map(\.id).filter { !recent.contains($0) }
+        // Among one app's windows, macOS's order is the truth: it knows about clicks that nothing announces.
+        // Across apps it isn't, because switching to an app brings all its windows forward at once.
+        for ids in Dictionary(grouping: showing, by: \.app).values.map({ $0.map(\.id) }) {
+            let places = recent.indices.filter { ids.contains(recent[$0]) }
+            for (place, id) in zip(places, ids) { recent[place] = id }
+        }
+        // Closed windows sink to the end and drop off.
+        recent = Array(recent.prefix(500))
+    }
+}
+
+/// The windows as a grid of small pictures, each with its app's icon, its title and where it is.
+private final class GridView: NSView {
+    private static let edge: CGFloat = 14, inset: CGFloat = 10, textHeight: CGFloat = 44
+
+    var onKey: ((NSEvent) -> Void)?
+    var onChoose: (() -> Void)?
+    var pictures: [CGWindowID: CGImage] = [:] { didSet { needsDisplay = true } }
+    var selected = 0 { didSet { needsDisplay = true } }
+    private(set) var columns = 1
+    private var windows: [FoundWindow] = []
+    private var cell = NSSize.zero
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+
+    /// How wide a window's picture is drawn, at most.
+    var pictureWidth: CGFloat { cell.width - 2 * Self.inset }
+    private var pictureHeight: CGFloat { pictureWidth * 0.62 }
+
+    /// Lays the windows out, smaller when there are many, and returns the size the grid needs.
+    /// Drops the last windows when even the smallest layout has no room for them.
+    func fit(_ windows: inout [FoundWindow], within space: NSSize) -> NSSize {
+        var width: CGFloat = 240, rows = 1, fitting = 1
+        repeat {
+            cell.width = width
+            cell.height = pictureHeight + Self.textHeight + 2 * Self.inset
+            columns = max(1, min(windows.count, Int((space.width - 2 * Self.edge) / cell.width)))
+            rows = (windows.count + columns - 1) / columns
+            fitting = max(1, Int((space.height - 2 * Self.edge) / cell.height))
+            width -= 20
+        } while rows > fitting && width >= 120
+        if rows > fitting {
+            rows = fitting
+            windows = Array(windows.prefix(rows * columns))
+        }
+        self.windows = windows
+        needsDisplay = true
+        return NSSize(width: CGFloat(columns) * cell.width + 2 * Self.edge, height: CGFloat(rows) * cell.height + 2 * Self.edge)
+    }
+
+    private func frame(of index: Int) -> NSRect {
+        NSRect(x: Self.edge + CGFloat(index % columns) * cell.width, y: Self.edge + CGFloat(index / columns) * cell.height,
+               width: cell.width, height: cell.height)
+    }
+
+    override func keyDown(with event: NSEvent) { onKey?(event) }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard let index = windows.indices.first(where: { frame(of: $0).contains(point) }) else { return }
+        selected = index
+        onChoose?()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        // The panel's material lets a bright window behind it wash out the text, so steady it.
+        NSColor.windowBackgroundColor.withAlphaComponent(0.6).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 16, yRadius: 16).fill()
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        for (index, window) in windows.enumerated() {
+            let frame = frame(of: index)
+            if index == selected {
+                let highlight = NSBezierPath(roundedRect: frame.insetBy(dx: 2, dy: 2), xRadius: 12, yRadius: 12)
+                NSColor.labelColor.withAlphaComponent(0.1).setFill()
+                highlight.fill()
+                highlight.lineWidth = 3
+                NSColor.systemYellow.setStroke()
+                highlight.stroke()
+            }
+            let content = frame.insetBy(dx: Self.inset, dy: Self.inset)
+            let area = NSRect(x: content.minX, y: content.minY, width: content.width, height: pictureHeight)
+            let icon = window.app.icon ?? NSImage()
+            if let picture = pictures[window.id] {
+                let scale = min(area.width / CGFloat(picture.width), area.height / CGFloat(picture.height))
+                let size = NSSize(width: CGFloat(picture.width) * scale, height: CGFloat(picture.height) * scale)
+                let rect = NSRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2, width: size.width, height: size.height)
+                let outline = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+                NSGraphicsContext.saveGraphicsState()
+                outline.addClip()
+                NSImage(cgImage: picture, size: size).draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1,
+                                                           respectFlipped: true, hints: nil)
+                NSGraphicsContext.restoreGraphicsState()
+                NSColor.labelColor.withAlphaComponent(0.2).setStroke()
+                outline.stroke()
+            } else {
+                // No picture without Screen Recording, or of a window macOS can't picture right now.
+                let side = min(area.height * 0.8, 96)
+                icon.draw(in: NSRect(x: area.midX - side / 2, y: area.midY - side / 2, width: side, height: side), from: .zero,
+                          operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            }
+
+            let text = NSRect(x: content.minX, y: area.maxY + 8, width: content.width, height: Self.textHeight - 8)
+            icon.draw(in: NSRect(x: text.minX, y: text.minY, width: 16, height: 16), from: .zero,
+                      operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            (window.title ?? window.appName).draw(
+                in: NSRect(x: text.minX + 22, y: text.minY, width: text.width - 22, height: 17),
+                withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.labelColor,
+                                 .paragraphStyle: paragraph])
+            // Most windows sit behind another, so here that says nothing.
+            (window.place == .visible ? window.screen.localizedName : window.whereabouts).draw(
+                in: NSRect(x: text.minX + 22, y: text.minY + 19, width: text.width - 22, height: 15),
+                withAttributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor,
+                                 .paragraphStyle: paragraph])
+        }
+    }
+}

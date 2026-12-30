@@ -30,7 +30,7 @@ final class Setup: NSObject, NSWindowDelegate {
     private var followSettingsUntil = Date.distantPast
     private var askedAboutPicker = false
 
-    var shortcut = (label: Shortcut.saved.label, isTaken: false) { didSet { refresh() } }
+    var shortcut = (label: Shortcut.find.label, isTaken: false) { didSet { refresh() } }
 
     /// True once the user closes setup. Until then it opens by itself at launch,
     /// which is how it comes back when macOS quits and reopens the app in the middle of it.
@@ -246,7 +246,7 @@ final class Setup: NSObject, NSWindowDelegate {
     }
 
     @objc private func changeShortcut() {
-        (NSApp.delegate as? AppDelegate)?.changeShortcut()
+        (NSApp.delegate as? AppDelegate)?.changeFindShortcut()
     }
 
     /// The frame of an app's largest window on screen, in AppKit coordinates.

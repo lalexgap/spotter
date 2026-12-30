@@ -1,11 +1,15 @@
 # Where'd It Go
 
-A Mac menu bar app that finds a lost window. Press Control-Option-W and type an app's name or a window's title. The window lights up on whichever monitor it is on, and Return brings it forward. To use another shortcut, choose Change Shortcut from the menu bar icon.
+A Mac menu bar app that finds a lost window. Press Control-Option-W and type an app's name or a window's title. The window lights up on whichever monitor it is on, and Return brings it forward.
+
+It also switches windows the way Command-Tab switches apps. Hold Option and press Tab to step through your windows, most recently used first, then let go to switch. With more windows open than fit on the screen, it shows the most recent. Shift goes backward, the arrow keys move around, and Escape cancels. A quick Option-Tab goes straight back to the window you used last, even on another desktop.
+
+To use other shortcuts, choose Change Shortcut from the menu bar icon.
 
 Two permissions make it better. Setup opens on first launch and walks through turning each one on, and Set Up in the menu bar icon reopens it:
 
 - Accessibility, which macOS 27.3 calls System & App Protection Override, adds title search and jumps to one exact window. Without it, the app searches by app name and brings the whole app forward. It also finds browser tabs by title in Chrome, Firefox and Safari, and Return switches to the tab. Firefox only describes its tabs to assistive apps, so Where'd It Go asks it to turn that support on.
-- Screen Recording shows the selected window on top of everything while you choose, without moving it. It also makes titles on desktops you haven't visited searchable.
+- Screen Recording shows the selected window on top of everything while you choose, without moving it. It also makes titles on desktops you haven't visited searchable, and gives the switcher a picture of each window in place of its app's icon.
 
 Run `./build.sh` to build `build/Where'd It Go.app`. It needs macOS 14 or later and Xcode's command line tools.
 

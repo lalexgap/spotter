@@ -88,6 +88,15 @@ enum WindowAccess {
     }
 
     static func bringForward(_ window: FoundWindow) {
+        guard isAllowed else {
+            if window.place != .visible, let url = window.app.bundleURL {
+                // Reopening is what a Dock click does: it restores a minimized window or switches desktop.
+                NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+            } else {
+                window.app.activate(options: .activateAllWindows)
+            }
+            return
+        }
         if let tab = window.tab { AXUIElementPerformAction(tab, kAXPressAction as CFString) }
         if window.app.isHidden { window.app.unhide() }
         if let element = window.element, window.place == .minimized {

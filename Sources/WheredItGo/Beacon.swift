@@ -4,7 +4,7 @@ import AppKit
 final class Beacon {
     private var overlays: [NSWindow] = []
 
-    func show(_ matches: [FoundWindow], selected: FoundWindow?) {
+    func show(_ matches: [FoundWindow], selected: FoundWindow?, snapshot: CGImage?) {
         let screens = NSScreen.screens
         if overlays.map(\.frame) != screens.map(\.frame) {
             hide()
@@ -12,8 +12,11 @@ final class Beacon {
         }
         for overlay in overlays {
             let view = overlay.contentView as! BeaconView
-            view.matches = matches.enumerated().filter { $1.place == .visible }.map { ($0 + 1, $1) }
+            view.matches = matches.enumerated().filter {
+                $1.place == .visible || (snapshot != nil && $1.id == selected?.id)
+            }.map { ($0 + 1, $1) }
             view.selectedID = selected?.id
+            view.snapshot = snapshot
             view.needsDisplay = true
             overlay.orderFrontRegardless()
         }
@@ -42,6 +45,8 @@ final class Beacon {
 private final class BeaconView: NSView {
     var matches: [(number: Int, window: FoundWindow)] = []
     var selectedID: CGWindowID?
+    /// A picture of the selected window, drawn over whatever covers it.
+    var snapshot: CGImage?
 
     override func draw(_ dirtyRect: NSRect) {
         guard let origin = window?.frame.origin else { return }
@@ -60,7 +65,12 @@ private final class BeaconView: NSView {
             let rect = found.frame.offsetBy(dx: -origin.x, dy: -origin.y)
             let outline = NSBezierPath(roundedRect: rect.insetBy(dx: -2, dy: -2), xRadius: 13, yRadius: 13)
             outline.lineWidth = isSelected ? 6 : 3
-            if found.coveredBy != nil {
+            if isSelected, let snapshot {
+                NSGraphicsContext.saveGraphicsState()
+                NSBezierPath(roundedRect: rect, xRadius: 12, yRadius: 12).addClip()
+                NSImage(cgImage: snapshot, size: rect.size).draw(in: rect)
+                NSGraphicsContext.restoreGraphicsState()
+            } else if found.coveredBy != nil {
                 // Something else is showing here, so tint the spot instead of lighting it up.
                 NSColor.systemYellow.withAlphaComponent(isSelected ? 0.3 : 0.12).setFill()
                 outline.fill()
@@ -70,15 +80,17 @@ private final class BeaconView: NSView {
             outline.stroke()
         }
         for (number, found) in ordered {
+            let isSelected = found.id == selectedID
+            if snapshot != nil, !isSelected, let selected = ordered.last?.window, selected.frame.intersects(found.frame) { continue }
             let rect = found.frame.offsetBy(dx: -origin.x, dy: -origin.y)
-            drawLabel(for: found, number: number, isSelected: found.id == selectedID, in: rect.intersection(bounds))
+            drawLabel(for: found, number: number, isSelected: isSelected, in: rect.intersection(bounds))
         }
     }
 
     private func drawLabel(for found: FoundWindow, number: Int, isSelected: Bool, in rect: NSRect) {
         guard !rect.isEmpty else { return }
         var text = "\(number)  \(found.title ?? found.appName)"
-        if let cover = found.coveredBy { text += "  ·  behind \(cover)" }
+        if let cover = found.coveredBy, !(isSelected && snapshot != nil) { text += "  ·  behind \(cover)" }
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
         let label = NSAttributedString(string: text, attributes: [

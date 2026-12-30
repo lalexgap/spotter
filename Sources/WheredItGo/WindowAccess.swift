@@ -8,11 +8,10 @@ private func windowID(of element: AXUIElement, _ id: UnsafeMutablePointer<CGWind
 @_silgen_name("GetProcessForPID")
 private func findProcess(_ pid: pid_t, _ process: UnsafeMutablePointer<ProcessSerialNumber>) -> OSStatus
 private typealias SetFrontProcess = @convention(c) (UnsafeMutablePointer<ProcessSerialNumber>, CGWindowID, UInt32) -> CGError
-private let setFrontProcess: SetFrontProcess? = {
-    guard let skyLight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY),
-          let symbol = dlsym(skyLight, "_SLPSSetFrontProcessWithOptions") else { return nil }
-    return unsafeBitCast(symbol, to: SetFrontProcess.self)
-}()
+private typealias PostEvent = @convention(c) (UnsafeMutablePointer<ProcessSerialNumber>, UnsafeMutablePointer<UInt8>) -> CGError
+private let skyLight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY)
+private let setFrontProcess = dlsym(skyLight, "_SLPSSetFrontProcessWithOptions").map { unsafeBitCast($0, to: SetFrontProcess.self) }
+private let postEvent = dlsym(skyLight, "SLPSPostEventRecordTo").map { unsafeBitCast($0, to: PostEvent.self) }
 
 /// What the Accessibility permission adds: window titles and control of one exact window.
 /// macOS 27.3 calls the permission System & App Protection Override.
@@ -20,6 +19,7 @@ enum WindowAccess {
     struct Entry {
         let element: AXUIElement
         let title: String?
+        let isMinimized: Bool
     }
 
     static var isAllowed: Bool { AXIsProcessTrusted() }
@@ -30,7 +30,7 @@ enum WindowAccess {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
     }
 
-    /// An app's own list leaves out windows on other desktops, so keep the ones seen earlier.
+    /// An app's own list leaves out windows on other desktops, except its main one, so keep any seen earlier.
     private static var known: [CGWindowID: AXUIElement] = [:]
 
     static func entries(for windows: [FoundWindow]) -> [CGWindowID: Entry] {
@@ -45,15 +45,16 @@ enum WindowAccess {
             let app = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(app, 0.3)
             guard let listed = value(kAXWindowsAttribute, of: app) as? [AXUIElement] else { return }
-            var elements: [CGWindowID: AXUIElement] = [:]
-            for window in windows { elements[window.id] = remembered[window.id] }
+            var elements = mainWindow(of: app)
+            for window in windows where elements[window.id] == nil { elements[window.id] = remembered[window.id] }
             for element in listed {
                 var id: CGWindowID = 0
                 if windowID(of: element, &id) == .success { elements[id] = element }
             }
             for (id, element) in elements {
                 let title = value(kAXTitleAttribute, of: element) as? String
-                lock.withLock { entries[id] = Entry(element: element, title: title) }
+                let isMinimized = value(kAXMinimizedAttribute, of: element) as? Bool ?? false
+                lock.withLock { entries[id] = Entry(element: element, title: title, isMinimized: isMinimized) }
             }
         }
         let open = Set(windows.map(\.id))
@@ -72,9 +73,45 @@ enum WindowAccess {
             || setFrontProcess?(&process, window.id, userGenerated) != .success {
             window.app.activate()
         }
+        makeKey(window.id, in: &process)
         if let element = window.element {
-            AXUIElementSetAttributeValue(element, kAXMainAttribute as CFString, kCFBooleanTrue)
-            AXUIElementPerformAction(element, kAXRaiseAction as CFString)
+            raise(element)
+        } else {
+            // Focusing it can make it the app's main window, which gives it an element.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                let main = mainWindow(of: AXUIElementCreateApplication(window.app.processIdentifier))
+                if let element = main[window.id] {
+                    raise(element)
+                } else if let url = window.app.bundleURL {
+                    // What a Dock click does: goes to the app, if not to this exact window.
+                    NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+                }
+            }
+        }
+    }
+
+    private static func raise(_ element: AXUIElement) {
+        AXUIElementSetAttributeValue(element, kAXMainAttribute as CFString, kCFBooleanTrue)
+        AXUIElementPerformAction(element, kAXRaiseAction as CFString)
+    }
+
+    private static func mainWindow(of app: AXUIElement) -> [CGWindowID: AXUIElement] {
+        var id: CGWindowID = 0
+        guard let main = value(kAXMainWindowAttribute, of: app), CFGetTypeID(main) == AXUIElementGetTypeID(),
+              windowID(of: main as! AXUIElement, &id) == .success else { return [:] }
+        return [id: main as! AXUIElement]
+    }
+
+    /// Sends the window the press and release that macOS sends when it is clicked into focus.
+    private static func makeKey(_ id: CGWindowID, in process: inout ProcessSerialNumber) {
+        var event = [UInt8](repeating: 0, count: 0xf8)
+        event[0x04] = 0xf8
+        event[0x3a] = 0x10
+        withUnsafeBytes(of: id) { event.replaceSubrange(0x3c..<0x40, with: $0) }
+        event.replaceSubrange(0x20..<0x30, with: repeatElement(0xff, count: 0x10))
+        for phase: UInt8 in [1, 2] {
+            event[0x08] = phase
+            _ = postEvent?(&process, &event)
         }
     }
 

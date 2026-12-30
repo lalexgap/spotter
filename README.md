@@ -1,6 +1,6 @@
 # Where'd It Go
 
-A Mac menu bar app that finds a lost window. Press Control-Option-F and type an app's name or a window's title. The window lights up on whichever monitor it is on, and Return brings it forward.
+A Mac menu bar app that finds a lost window. Press Control-Option-W and type an app's name or a window's title. The window lights up on whichever monitor it is on, and Return brings it forward. To use another shortcut, choose Change Shortcut from the menu bar icon.
 
 Searching titles and jumping to one exact window need the Accessibility permission, which macOS 27.3 calls System & App Protection Override. Without it, the app searches by app name and brings the whole app forward. Titles on another desktop become searchable once you have visited that desktop while the app is running.
 

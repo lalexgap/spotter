@@ -12,11 +12,13 @@ final class SearchPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     private let table = NSTableView()
     private let map = MapView()
     private let empty = NSTextField(labelWithString: "No open window matches")
-    private let allow = NSButton(title: "Allow access to search titles and jump to the exact window…", target: nil, action: nil)
+    private let allow = NSButton(title: "", target: nil, action: nil)
     private var allowHeight: NSLayoutConstraint!
     private let beacon = Beacon()
     private var windows: [FoundWindow] = []
     private var matches: [FoundWindow] = []
+    private var snapshots: [CGWindowID: CGImage] = [:]
+    private var snapshotTask: Task<Void, Never>?
 
     override init() {
         super.init()
@@ -108,7 +110,11 @@ final class SearchPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     private func open() {
         windows = WindowList.current()
         field.stringValue = ""
-        allow.isHidden = WindowAccess.isAllowed
+        snapshots = [:]
+        allow.title = WindowAccess.isAllowed
+            ? "Allow Screen Recording to show the selected window on top…"
+            : "Allow access to search titles and jump to the exact window…"
+        allow.isHidden = WindowAccess.isAllowed && Snapshot.isAllowed
         allowHeight.constant = allow.isHidden ? 0 : 32
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.screens[0]
         let area = screen.visibleFrame
@@ -119,6 +125,7 @@ final class SearchPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     }
 
     private func close() {
+        snapshotTask?.cancel()
         beacon.hide()
         panel.orderOut(nil)
     }
@@ -153,11 +160,18 @@ final class SearchPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
 
     /// With nothing typed, only the selected window lights up.
     private func light() {
-        map.show(windows, matches: field.stringValue.isEmpty ? [] : matches, selected: selected)
-        if field.stringValue.isEmpty {
-            beacon.show(selected.map { [$0] } ?? [], selected: selected)
-        } else {
-            beacon.show(matches, selected: selected)
+        let selected = selected
+        let isSearching = !field.stringValue.isEmpty
+        map.show(windows, matches: isSearching ? matches : [], selected: selected)
+        beacon.show(isSearching ? matches : selected.map { [$0] } ?? [], selected: selected,
+                    snapshot: selected.flatMap { snapshots[$0.id] })
+
+        snapshotTask?.cancel()
+        guard let selected, snapshots[selected.id] == nil, Snapshot.isAllowed else { return }
+        snapshotTask = Task { @MainActor [weak self] in
+            guard let image = await Snapshot.take(selected), !Task.isCancelled, let self, self.panel.isVisible else { return }
+            self.snapshots[selected.id] = image
+            self.light()
         }
     }
 
@@ -175,7 +189,7 @@ final class SearchPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
 
     @objc private func allowAccess() {
         close()
-        WindowAccess.request()
+        WindowAccess.isAllowed ? Snapshot.request() : WindowAccess.request()
     }
 
     @objc private func rowClicked() {

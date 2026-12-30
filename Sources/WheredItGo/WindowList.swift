@@ -8,6 +8,9 @@ private func CGSMainConnectionID() -> Int32
 private func CGSCopySpacesForWindows(_ connection: Int32, _ mask: Int32, _ windows: CFArray) -> Unmanaged<CFArray>?
 @_silgen_name("CGSCopyManagedDisplaySpaces")
 private func CGSCopyManagedDisplaySpaces(_ connection: Int32) -> Unmanaged<CFArray>?
+/// False for minimized windows and for ones an app keeps out of sight, even on another desktop.
+private let isOrderedIn = dlsym(dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY), "SLSWindowIsOrderedIn")
+    .map { unsafeBitCast($0, to: (@convention(c) (Int32, CGWindowID, UnsafeMutablePointer<UInt8>) -> CGError).self) }
 
 struct FoundWindow {
     enum Place { case visible, minimized, hidden, otherDesktop }
@@ -20,7 +23,7 @@ struct FoundWindow {
     var element: AXUIElement?
     /// In AppKit screen coordinates.
     let frame: NSRect
-    let place: Place
+    var place: Place
     let screen: NSScreen
     /// The app whose window covers the middle of this one.
     var coveredBy: String?
@@ -72,6 +75,19 @@ enum WindowList {
             guard let entry = access[windows[index].id] else { continue }
             windows[index].element = entry.element
             if let title = entry.title, !title.isEmpty { windows[index].title = title }
+            if entry.isMinimized { windows[index].place = .minimized }
+        }
+        // Apps also keep invisible windows around, such as ones they closed but hold on to.
+        windows.removeAll { window in
+            switch window.place {
+            case .visible: return false
+            case .minimized: return WindowAccess.isAllowed && access[window.id]?.isMinimized != true
+            case .hidden: return WindowAccess.isAllowed && access[window.id] == nil
+            case .otherDesktop:
+                var ordered: UInt8 = 1
+                _ = isOrderedIn?(connection, window.id, &ordered)
+                return ordered == 0
+            }
         }
 
         let stacked = windows.filter { $0.place == .visible }.sorted { depth[$0.id]! < depth[$1.id]! }

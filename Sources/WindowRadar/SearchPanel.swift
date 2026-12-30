@@ -1,0 +1,238 @@
+import AppKit
+
+/// Takes typing without making Window Radar the active app.
+private final class KeyPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
+final class SearchPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
+    private let panel = KeyPanel(contentRect: NSRect(x: 0, y: 0, width: 640, height: 440),
+                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    private let field = NSTextField()
+    private let table = NSTableView()
+    private let map = MapView()
+    private let empty = NSTextField(labelWithString: "No open window matches")
+    private let beacon = Beacon()
+    private var windows: [FoundWindow] = []
+    private var matches: [FoundWindow] = []
+
+    override init() {
+        super.init()
+        panel.level = .popUpMenu
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hidesOnDeactivate = false
+        panel.animationBehavior = .none
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.delegate = self
+
+        let background = NSVisualEffectView()
+        background.material = .menu
+        background.state = .active
+        background.wantsLayer = true
+        background.layer?.cornerRadius = 16
+        background.layer?.masksToBounds = true
+        panel.contentView = background
+
+        field.placeholderString = "Find a window"
+        field.font = .systemFont(ofSize: 24)
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.delegate = self
+
+        table.addTableColumn(NSTableColumn(identifier: .init("window")))
+        table.headerView = nil
+        table.rowHeight = 44
+        table.style = .inset
+        table.backgroundColor = .clear
+        table.refusesFirstResponder = true
+        table.dataSource = self
+        table.delegate = self
+        table.target = self
+        table.action = #selector(rowClicked)
+
+        let scroll = NSScrollView()
+        scroll.documentView = table
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+
+        empty.textColor = .secondaryLabelColor
+        empty.isHidden = true
+
+        for view in [field, map, scroll, empty] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            background.addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            field.topAnchor.constraint(equalTo: background.topAnchor, constant: 18),
+            field.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: 22),
+            field.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -22),
+            map.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 14),
+            map.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: 22),
+            map.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -22),
+            map.heightAnchor.constraint(equalToConstant: 120),
+            scroll.topAnchor.constraint(equalTo: map.bottomAnchor, constant: 10),
+            scroll.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: 8),
+            scroll.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -8),
+            scroll.bottomAnchor.constraint(equalTo: background.bottomAnchor, constant: -8),
+            empty.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
+            empty.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
+        ])
+    }
+
+    func toggle() {
+        panel.isVisible ? close() : open()
+    }
+
+    private func open() {
+        windows = WindowList.current()
+        field.stringValue = ""
+        let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.screens[0]
+        let area = screen.visibleFrame
+        panel.setFrameOrigin(NSPoint(x: area.midX - panel.frame.width / 2, y: area.midY - panel.frame.height / 2))
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(field)
+        update()
+    }
+
+    private func close() {
+        beacon.hide()
+        panel.orderOut(nil)
+    }
+
+    private func update() {
+        matches = WindowList.search(field.stringValue, in: windows)
+        table.reloadData()
+        empty.isHidden = !matches.isEmpty
+        if !matches.isEmpty { select(0) }
+        light()
+    }
+
+    private func select(_ row: Int) {
+        table.selectRowIndexes([row], byExtendingSelection: false)
+        table.scrollRowToVisible(row)
+    }
+
+    private var selected: FoundWindow? {
+        matches.indices.contains(table.selectedRow) ? matches[table.selectedRow] : nil
+    }
+
+    /// With nothing typed, only the selected window lights up.
+    private func light() {
+        map.show(windows, matches: field.stringValue.isEmpty ? [] : matches, selected: selected)
+        if field.stringValue.isEmpty {
+            beacon.show(selected.map { [$0] } ?? [], selected: selected)
+        } else {
+            beacon.show(matches, selected: selected)
+        }
+    }
+
+    private func bringForward(_ window: FoundWindow) {
+        close()
+        // Reopening is what a Dock click does: it restores a minimized window or switches desktop.
+        if window.place != .visible, let url = window.app.bundleURL {
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+        } else {
+            window.app.activate(options: .activateAllWindows)
+        }
+    }
+
+    @objc private func rowClicked() {
+        if matches.indices.contains(table.clickedRow) { bringForward(matches[table.clickedRow]) }
+    }
+
+    func windowDidResignKey(_ notification: Notification) { close() }
+
+    func controlTextDidChange(_ notification: Notification) { update() }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+        switch command {
+        case #selector(NSResponder.moveDown(_:)), #selector(NSResponder.insertTab(_:)):
+            if !matches.isEmpty { select((table.selectedRow + 1) % matches.count) }
+        case #selector(NSResponder.moveUp(_:)), #selector(NSResponder.insertBacktab(_:)):
+            if !matches.isEmpty { select((table.selectedRow - 1 + matches.count) % matches.count) }
+        case #selector(NSResponder.insertNewline(_:)):
+            if let selected { bringForward(selected) }
+        case #selector(NSResponder.cancelOperation(_:)):
+            close()
+        default:
+            return false
+        }
+        return true
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { matches.count }
+
+    func tableViewSelectionDidChange(_ notification: Notification) { light() }
+
+    func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
+        let window = matches[row]
+        let icon = NSImageView(image: window.app.icon ?? NSImage())
+        let name = NSTextField(labelWithString: "\(row + 1)  \(window.title.map { "\(window.appName): \($0)" } ?? window.appName)")
+        name.font = .systemFont(ofSize: 15, weight: .medium)
+        name.lineBreakMode = .byTruncatingTail
+        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let place = NSTextField(labelWithString: Self.describe(window))
+        place.textColor = .secondaryLabelColor
+        place.alignment = .right
+        let stack = NSStackView(views: [icon, name, NSView(), place])
+        stack.spacing = 10
+        icon.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        return stack
+    }
+
+    private static func describe(_ window: FoundWindow) -> String {
+        switch window.place {
+        case .visible:
+            let screen = window.screen.localizedName
+            return window.coveredBy.map { "\(screen), behind \($0)" } ?? screen
+        case .minimized: return "Minimized"
+        case .hidden: return "Hidden app"
+        case .otherDesktop: return "\(window.screen.localizedName), another desktop"
+        }
+    }
+}
+
+/// The monitors as they are arranged, with each visible window in place.
+private final class MapView: NSView {
+    private var windows: [FoundWindow] = []
+    private var matchIDs: Set<CGWindowID> = []
+    private var selectedID: CGWindowID?
+
+    func show(_ windows: [FoundWindow], matches: [FoundWindow], selected: FoundWindow?) {
+        self.windows = windows.filter { $0.place == .visible }
+        matchIDs = Set(matches.map(\.id))
+        selectedID = selected?.id
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let desk = NSScreen.screens.map(\.frame).reduce(NSRect.null) { $0.union($1) }
+        guard desk.width > 0, desk.height > 0 else { return }
+        let scale = min(bounds.width / desk.width, bounds.height / desk.height)
+        let left = (bounds.width - desk.width * scale) / 2
+        let bottom = (bounds.height - desk.height * scale) / 2
+        func place(_ rect: NSRect) -> NSRect {
+            NSRect(x: left + (rect.minX - desk.minX) * scale, y: bottom + (rect.minY - desk.minY) * scale,
+                   width: rect.width * scale, height: rect.height * scale)
+        }
+
+        for screen in NSScreen.screens {
+            NSColor.labelColor.withAlphaComponent(0.12).setFill()
+            NSBezierPath(roundedRect: place(screen.frame).insetBy(dx: 1, dy: 1), xRadius: 5, yRadius: 5).fill()
+        }
+        func rank(_ window: FoundWindow) -> Int { window.id == selectedID ? 2 : matchIDs.contains(window.id) ? 1 : 0 }
+        for level in 0...2 {
+            for window in windows.reversed() where rank(window) == level {
+                let path = NSBezierPath(roundedRect: place(window.frame), xRadius: 2, yRadius: 2)
+                let color: NSColor = level == 0 ? .labelColor : .systemYellow
+                color.withAlphaComponent([0.12, 0.45, 0.95][level]).setFill()
+                path.fill()
+                NSColor.labelColor.withAlphaComponent(0.3).setStroke()
+                path.stroke()
+            }
+        }
+    }
+}

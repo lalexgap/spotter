@@ -45,9 +45,12 @@ final class Switcher: NSObject, NSWindowDelegate {
     }
 
     /// For a change of window that nothing announces: a click, or this app bringing forward another window
-    /// of the app already in front. The window comes forward a moment later.
+    /// of the app already in front. The window comes forward a moment later, so this looks twice:
+    /// soon, before a second click can hide the first, and again for a window that is slow to appear.
     func noteOrderSoon() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.noteOrder() }
+        for delay in [0.15, 1] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.noteOrder() }
+        }
     }
 
     /// Opens on the window used before this one, or moves along when already open.
@@ -144,12 +147,20 @@ final class Switcher: NSObject, NSWindowDelegate {
 
     private func noteOrder() {
         let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        let showing = all.filter { info in
-            info[kCGWindowLayer as String] as? Int == 0 && (info[kCGWindowAlpha as String] as? Double ?? 0) > 0
-                && ((info[kCGWindowBounds as String] as? NSDictionary).flatMap(CGRect.init(dictionaryRepresentation:))?.height ?? 0) >= 60
-        }.compactMap { info in
-            (info[kCGWindowNumber as String] as? CGWindowID).map { (id: $0, app: info[kCGWindowOwnerPID as String] as? pid_t ?? 0) }
+        let stacked: [(id: CGWindowID, app: pid_t, frame: NSRect)] = all.compactMap { info in
+            guard info[kCGWindowLayer as String] as? Int == 0, (info[kCGWindowAlpha as String] as? Double ?? 0) > 0,
+                  let id = info[kCGWindowNumber as String] as? CGWindowID,
+                  let bounds = (info[kCGWindowBounds as String] as? NSDictionary).flatMap(CGRect.init(dictionaryRepresentation:)),
+                  bounds.height >= 60 else { return nil }
+            // Turned over, so the origin is at the bottom left as the dialog test expects.
+            return (id, info[kCGWindowOwnerPID as String] as? pid_t ?? 0,
+                    NSRect(x: bounds.minX, y: -bounds.maxY, width: bounds.width, height: bounds.height))
         }
+        // A Save dialog is in front of its window, but the window is the one in use. The window list leaves dialogs out too.
+        let showing = stacked.enumerated().filter { index, window in
+            !(index + 1 < stacked.count && window.app == stacked[index + 1].app
+                && WindowList.isDialog(window.frame, attachedTo: stacked[index + 1].frame))
+        }.map(\.element)
         guard let front = showing.first?.id else { return }
         if recent.first != front {
             recent.removeAll { $0 == front }

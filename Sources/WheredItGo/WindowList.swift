@@ -3,11 +3,22 @@ import AppKit
 // Undocumented and read-only. Without them, minimized windows and windows on other
 // desktops look the same as the invisible helper windows every app owns.
 @_silgen_name("CGSMainConnectionID")
-private func CGSMainConnectionID() -> Int32
+func CGSMainConnectionID() -> Int32
 @_silgen_name("CGSCopySpacesForWindows")
 private func CGSCopySpacesForWindows(_ connection: Int32, _ mask: Int32, _ windows: CFArray) -> Unmanaged<CFArray>?
 @_silgen_name("CGSCopyManagedDisplaySpaces")
 private func CGSCopyManagedDisplaySpaces(_ connection: Int32) -> Unmanaged<CFArray>?
+private let skyLight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY)
+private func skyLightCall<T>(_ name: String, _ type: T.Type) -> T? { dlsym(skyLight, name).map { unsafeBitCast($0, to: type) } }
+/// False for minimized windows and for ones an app keeps out of sight, even on another desktop.
+private let isOrderedIn = skyLightCall("SLSWindowIsOrderedIn", (@convention(c) (Int32, CGWindowID, UnsafeMutablePointer<UInt8>) -> CGError).self)
+private let queryWindows = skyLightCall("SLSWindowQueryWindows", (@convention(c) (Int32, CFArray, Int32) -> Unmanaged<AnyObject>?).self)
+private let copyQueryResult = skyLightCall("SLSWindowQueryResultCopyWindows", (@convention(c) (AnyObject) -> Unmanaged<AnyObject>?).self)
+private let advance = skyLightCall("SLSWindowIteratorAdvance", (@convention(c) (AnyObject) -> Bool).self)
+private let iteratorWindow = skyLightCall("SLSWindowIteratorGetWindowID", (@convention(c) (AnyObject) -> CGWindowID).self)
+private let iteratorTags = skyLightCall("SLSWindowIteratorGetTags", (@convention(c) (AnyObject) -> UInt64).self)
+/// The window server sets this on minimized windows, on any desktop. Seen on macOS 27.3; where it is missing, nothing changes.
+private let minimizedTag: UInt64 = 1 << 60
 
 struct FoundWindow {
     enum Place { case visible, minimized, hidden, otherDesktop }
@@ -20,7 +31,7 @@ struct FoundWindow {
     var element: AXUIElement?
     /// In AppKit screen coordinates.
     let frame: NSRect
-    let place: Place
+    var place: Place
     let screen: NSScreen
     /// The app whose window covers the middle of this one.
     var coveredBy: String?
@@ -39,6 +50,8 @@ enum WindowList {
         let stacking = onScreen.compactMap { $0[kCGWindowNumber as String] as? CGWindowID }
         let depth = Dictionary(stacking.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
 
+        let tags = windowTags(connection, raw.compactMap { $0[kCGWindowNumber as String] as? CGWindowID })
+        var minimized: Set<CGWindowID> = []
         var windows: [FoundWindow] = raw.compactMap { info in
             guard info[kCGWindowLayer as String] as? Int == 0,
                   (info[kCGWindowAlpha as String] as? Double ?? 0) > 0,
@@ -50,10 +63,11 @@ enum WindowList {
                   bounds.width >= 60, bounds.height >= 60
             else { return nil }
 
-            let spaces = CGSCopySpacesForWindows(connection, 7, [id] as CFArray)?.takeRetainedValue() as? [Int] ?? []
+            let spaces = Self.spaces(of: id, connection)
             let place: FoundWindow.Place
             if depth[id] != nil { place = .visible }
             else if spaces.isEmpty { return nil }
+            else if (tags[id] ?? 0) & minimizedTag != 0 { place = .minimized; minimized.insert(id) }
             else if app.isHidden { place = .hidden }
             else if showingSpaces.isDisjoint(with: spaces) { place = .otherDesktop }
             else { place = .minimized }
@@ -67,11 +81,27 @@ enum WindowList {
                 element: nil, frame: frame, place: place, screen: screen(for: frame) ?? primary)
         }
 
-        let access = WindowAccess.entries(for: windows)
+        let (access, answered) = WindowAccess.entries(for: windows)
         for index in windows.indices {
             guard let entry = access[windows[index].id] else { continue }
             windows[index].element = entry.element
             if let title = entry.title, !title.isEmpty { windows[index].title = title }
+            if entry.isMinimized == true { windows[index].place = .minimized }
+        }
+        // Apps also keep invisible windows around, such as ones they closed but hold on to.
+        // Only drop a window when its app answered and didn't account for it, and it isn't minimized.
+        windows.removeAll { window in
+            guard answered.contains(window.app.processIdentifier), !minimized.contains(window.id) else { return false }
+            let entry = access[window.id]
+            switch window.place {
+            case .visible: return false
+            case .minimized: return entry == nil || entry?.isMinimized == false
+            case .hidden: return entry == nil && !showingSpaces.isDisjoint(with: spaces(of: window.id, connection))
+            case .otherDesktop:
+                var ordered: UInt8 = 1
+                _ = isOrderedIn?(connection, window.id, &ordered)
+                return ordered == 0
+            }
         }
 
         let stacked = windows.filter { $0.place == .visible }.sorted { depth[$0.id]! < depth[$1.id]! }
@@ -124,6 +154,20 @@ enum WindowList {
             return shared.width * shared.height
         }
         return NSScreen.screens.max { overlap($0) < overlap($1) }
+    }
+
+    /// The window server's flags for each window. This call answers without any permission.
+    private static func windowTags(_ connection: Int32, _ ids: [CGWindowID]) -> [CGWindowID: UInt64] {
+        guard let queryWindows, let copyQueryResult, let advance, let iteratorWindow, let iteratorTags,
+              let query = queryWindows(connection, ids as CFArray, Int32(ids.count))?.takeRetainedValue(),
+              let iterator = copyQueryResult(query)?.takeRetainedValue() else { return [:] }
+        var tags: [CGWindowID: UInt64] = [:]
+        while advance(iterator) { tags[iteratorWindow(iterator)] = iteratorTags(iterator) }
+        return tags
+    }
+
+    private static func spaces(of window: CGWindowID, _ connection: Int32) -> [Int] {
+        CGSCopySpacesForWindows(connection, 7, [window] as CFArray)?.takeRetainedValue() as? [Int] ?? []
     }
 
     private static func currentSpaces(_ connection: Int32) -> Set<Int> {

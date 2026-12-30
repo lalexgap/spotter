@@ -1,0 +1,112 @@
+import AppKit
+import Carbon.HIToolbox
+
+/// The key combination that opens the finder, saved between launches.
+struct Shortcut: Codable {
+    let keyCode: UInt16
+    let modifiers: UInt
+    /// The key as shown to the user, such as "W" or "Space".
+    let key: String
+
+    static let standard = Shortcut(keyCode: UInt16(kVK_ANSI_W),
+                                   modifiers: NSEvent.ModifierFlags([.control, .option]).rawValue, key: "W")
+
+    static var saved: Shortcut {
+        get {
+            UserDefaults.standard.data(forKey: "shortcut")
+                .flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? standard
+        }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: "shortcut") }
+    }
+
+    var flags: NSEvent.ModifierFlags { NSEvent.ModifierFlags(rawValue: modifiers) }
+
+    var label: String {
+        let symbols: [(NSEvent.ModifierFlags, String)] = [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
+        return symbols.filter { flags.contains($0.0) }.map(\.1).joined() + key
+    }
+}
+
+extension Shortcut {
+    /// Nil unless the combination includes Control, Option or Command, so it can't block normal typing.
+    init?(_ event: NSEvent) {
+        let flags = event.modifierFlags.intersection([.control, .option, .shift, .command])
+        guard !flags.isDisjoint(with: [.control, .option, .command]) else { return nil }
+        let named = [kVK_Space: "Space", kVK_Return: "↩", kVK_Tab: "⇥", kVK_Delete: "⌫",
+                     kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_UpArrow: "↑", kVK_DownArrow: "↓",
+                     kVK_Escape: "⎋", kVK_ForwardDelete: "⌦", kVK_Home: "↖", kVK_End: "↘", kVK_PageUp: "⇞", kVK_PageDown: "⇟",
+                     kVK_F1: "F1", kVK_F2: "F2", kVK_F3: "F3", kVK_F4: "F4", kVK_F5: "F5", kVK_F6: "F6", kVK_F7: "F7",
+                     kVK_F8: "F8", kVK_F9: "F9", kVK_F10: "F10", kVK_F11: "F11", kVK_F12: "F12", kVK_F13: "F13",
+                     kVK_F14: "F14", kVK_F15: "F15", kVK_F16: "F16", kVK_F17: "F17", kVK_F18: "F18", kVK_F19: "F19", kVK_F20: "F20"]
+        guard let key = named[Int(event.keyCode)] ?? event.characters(byApplyingModifiers: [])?.uppercased(),
+              !key.isEmpty else { return nil }
+        self.init(keyCode: event.keyCode, modifiers: flags.rawValue, key: key)
+    }
+}
+
+/// Registers the shortcut with macOS. Carbon hot keys need no permission.
+final class HotKey {
+    private var reference: EventHotKeyRef?
+
+    init() {
+        var event = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
+            (NSApp.delegate as? AppDelegate)?.findWindow()
+            return noErr
+        }, 1, &event, nil, nil)
+    }
+
+    /// False when macOS refuses the combination or another app holds it for itself alone.
+    @discardableResult
+    func register(_ shortcut: Shortcut) -> Bool {
+        let carbon: [(NSEvent.ModifierFlags, Int)] = [(.control, controlKey), (.option, optionKey), (.shift, shiftKey), (.command, cmdKey)]
+        let modifiers = carbon.filter { shortcut.flags.contains($0.0) }.reduce(0) { $0 | $1.1 }
+        func request(_ options: Int) -> Bool {
+            unregister()
+            return RegisterEventHotKey(UInt32(shortcut.keyCode), UInt32(modifiers), EventHotKeyID(signature: 0x5749_474F, id: 1),
+                                       GetApplicationEventTarget(), OptionBits(options), &reference) == noErr
+        }
+        // When another app holds the combination for itself alone, an ordinary request succeeds but the key
+        // never arrives. Only a request to hold it alone fails, so ask that way first, then share it.
+        return request(kEventHotKeyExclusive) && request(0)
+    }
+
+    func unregister() {
+        if let reference { UnregisterEventHotKey(reference) }
+        reference = nil
+    }
+}
+
+/// Asks for a new shortcut and returns the one pressed, or nil if the user cancels.
+enum ShortcutPrompt {
+    static func run(current: Shortcut) -> Shortcut? {
+        let alert = NSAlert()
+        alert.messageText = "Press a new shortcut"
+        alert.informativeText = "Include Control, Option or Command. If nothing happens when you press it, another app is using it."
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        let shown = NSTextField(labelWithString: current.label)
+        shown.font = .systemFont(ofSize: 28, weight: .medium)
+        shown.alignment = .center
+        shown.frame = NSRect(x: 0, y: 0, width: 230, height: 40)
+        alert.accessoryView = shown
+
+        var chosen = current
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard let shortcut = Shortcut(event) else { return event }
+            chosen = shortcut
+            shown.stringValue = shortcut.label
+            return nil
+        }
+        defer { monitor.map(NSEvent.removeMonitor) }
+        return alert.runTakingKeys() == .alertFirstButtonReturn ? chosen : nil
+    }
+}
+
+extension NSAlert {
+    /// macOS often refuses to make a menu bar app active, and an ordinary alert then never gets key presses.
+    func runTakingKeys() -> NSApplication.ModalResponse {
+        window.styleMask.insert(.nonactivatingPanel)
+        return runModal()
+    }
+}

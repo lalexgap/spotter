@@ -1,20 +1,22 @@
 import AppKit
-import Carbon.HIToolbox
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private let hotKey = HotKey()
+    private let findItem = NSMenuItem(title: "Find a Window", action: #selector(findWindow), keyEquivalent: "")
     private lazy var search = SearchPanel()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem.button?.image = NSImage(systemSymbolName: "dot.radiowaves.left.and.right", accessibilityDescription: "Where'd It Go")
         let menu = NSMenu()
-        let find = menu.addItem(withTitle: "Find a Window", action: #selector(findWindow), keyEquivalent: "f")
-        find.keyEquivalentModifierMask = [.control, .option]
-        find.target = self
+        findItem.target = self
+        menu.addItem(findItem)
+        menu.addItem(withTitle: "Change Shortcut…", action: #selector(changeShortcut), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Where'd It Go", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.delegate = self
         statusItem.menu = menu
-        registerHotKey()
+        useShortcut(.saved)
 
         // Windows can only be read while their desktop is showing, so read them on each visit.
         _ = WindowList.current()
@@ -31,17 +33,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func findWindow() { search.toggle() }
 
-    /// Control-Option-F. Carbon hot keys need no permission.
-    private func registerHotKey() {
-        var event = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
-            (NSApp.delegate as? AppDelegate)?.findWindow()
-            return noErr
-        }, 1, &event, nil, nil)
-        var hotKey: EventHotKeyRef?
-        let status = RegisterEventHotKey(UInt32(kVK_ANSI_F), UInt32(controlKey | optionKey),
-                                         EventHotKeyID(signature: 0x5749_474F, id: 1), GetApplicationEventTarget(), 0, &hotKey)
-        if status != noErr { NSLog("Control-Option-F is taken by another app (\(status))") }
+    /// Another app may have let go of the shortcut since it was last asked for.
+    func menuWillOpen(_ menu: NSMenu) { useShortcut(.saved) }
+
+    @objc private func changeShortcut() {
+        // Released while asking, so pressing the current shortcut doesn't open the finder.
+        hotKey.unregister()
+        let previous = Shortcut.saved
+        guard let chosen = ShortcutPrompt.run(current: previous) else {
+            useShortcut(previous)
+            return
+        }
+        if useShortcut(chosen) {
+            Shortcut.saved = chosen
+        } else {
+            useShortcut(previous)
+            let alert = NSAlert()
+            alert.messageText = "\(chosen.label) is taken"
+            alert.informativeText = "Another app or macOS is using it. Your shortcut is still \(previous.label)."
+            _ = alert.runTakingKeys()
+        }
+    }
+
+    @discardableResult
+    private func useShortcut(_ shortcut: Shortcut) -> Bool {
+        let registered = hotKey.register(shortcut)
+        findItem.title = "Find a Window (\(shortcut.label)\(registered ? "" : " is taken"))"
+        return registered
     }
 }
 

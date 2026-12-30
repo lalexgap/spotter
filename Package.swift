@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "WheredItGo",
+    name: "Spotted",
     platforms: [.macOS(.v14)],
-    targets: [.executableTarget(name: "WheredItGo")]
+    targets: [.executableTarget(name: "Spotted")]
 )

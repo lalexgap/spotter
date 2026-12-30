@@ -67,7 +67,7 @@ final class HotKey {
         let modifiers = carbon.filter { shortcut.flags.contains($0.0) }.reduce(0) { $0 | $1.1 }
         func request(_ options: Int) -> Bool {
             unregister()
-            return RegisterEventHotKey(UInt32(shortcut.keyCode), UInt32(modifiers), EventHotKeyID(signature: 0x5749_474F, id: id),
+            return RegisterEventHotKey(UInt32(shortcut.keyCode), UInt32(modifiers), EventHotKeyID(signature: 0x5350_4F54, id: id),
                                        GetApplicationEventTarget(), OptionBits(options), &reference) == noErr
         }
         // When another app holds the combination for itself alone, an ordinary request succeeds but the key

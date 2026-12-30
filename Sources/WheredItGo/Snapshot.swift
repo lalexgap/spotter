@@ -8,10 +8,10 @@ private func CGSHWCaptureWindowList(_ connection: Int32, _ windows: UnsafePointe
 enum Snapshot {
     static var isAllowed: Bool { CGPreflightScreenCaptureAccess() }
 
-    static func request() {
-        CGRequestScreenCaptureAccess()
-        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
-    }
+    static let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!
+
+    /// Lists the app in System Settings and, the first time, shows an alert.
+    static func request() { CGRequestScreenCaptureAccess() }
 
     static func take(_ window: FoundWindow) async -> CGImage? {
         guard isAllowed,

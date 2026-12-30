@@ -189,7 +189,7 @@ final class SearchPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
 
     @objc private func allowAccess() {
         close()
-        WindowAccess.isAllowed ? Snapshot.request() : WindowAccess.request()
+        (NSApp.delegate as? AppDelegate)?.showSetup()
     }
 
     @objc private func rowClicked() {

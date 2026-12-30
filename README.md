@@ -11,6 +11,6 @@ Two permissions make it better. Setup opens on first launch and walks through tu
 - Accessibility, which macOS 27.3 calls System & App Protection Override, adds title search and jumps to one exact window. Without it, the app searches by app name and brings the whole app forward. It also finds browser tabs by title in Chrome, Firefox and Safari, and Return switches to the tab. Firefox only describes its tabs to assistive apps, so Where'd It Go asks it to turn that support on.
 - Screen Recording shows the selected window on top of everything while you choose, without moving it. It also makes titles on desktops you haven't visited searchable, and gives the switcher a picture of each window in place of its app's icon.
 
-Run `./build.sh` to build `build/Where'd It Go.app`. It needs macOS 14 or later and Xcode's command line tools.
+Run `./build.sh` to build `build/Where'd It Go.app`. It needs macOS 14 or later and Xcode's command line tools. The icon is drawn by `make-icon.swift`; run `swift make-icon.swift` to rewrite `AppIcon.icns` after changing it.
 
 The app uses undocumented macOS calls to recognize, picture and switch to minimized windows and windows on other desktops, so it can't ship on the Mac App Store.

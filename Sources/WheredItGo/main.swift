@@ -37,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let setup = Setup()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        statusItem.button?.image = NSImage(systemSymbolName: "dot.radiowaves.left.and.right", accessibilityDescription: "Where'd It Go")
+        statusItem.button?.image = NSImage(systemSymbolName: "dot.viewfinder", accessibilityDescription: "Where'd It Go")
         let menu = NSMenu()
         find.item.action = #selector(findWindow)
         switching.item.action = #selector(switchWindows)

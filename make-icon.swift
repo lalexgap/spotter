@@ -15,7 +15,9 @@ func draw(in context: CGContext) {
     body.closeSubpath()
 
     context.saveGState()
-    context.setShadow(offset: CGSize(width: 0, height: -10), blur: 24, color: CGColor(gray: 0, alpha: 0.28))
+    // A shadow is measured in pixels whatever the canvas is scaled by, so scale it by hand.
+    let scale = context.ctm.a
+    context.setShadow(offset: CGSize(width: 0, height: -10 * scale), blur: 24 * scale, color: CGColor(gray: 0, alpha: 0.28))
     context.addPath(body)
     context.setFillColor(CGColor(red: 1, green: 0.84, blue: 0.1, alpha: 1))
     context.fillPath()
@@ -64,3 +66,4 @@ iconutil.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
 iconutil.arguments = ["-c", "icns", iconset.path, "-o", folder.appendingPathComponent("AppIcon.icns").path]
 try iconutil.run()
 iconutil.waitUntilExit()
+exit(iconutil.terminationStatus)

@@ -100,8 +100,6 @@ final class Setup: NSObject, NSWindowDelegate {
         draw(state)
     }
 
-    // MARK: Content
-
     private func draw(_ state: State) {
         let done = state.access && state.snapshot
         let finish = NSButton(title: done ? "Done" : "Finish Later", target: panel, action: #selector(NSWindow.close))
@@ -230,15 +228,12 @@ final class Setup: NSObject, NSWindowDelegate {
         return label
     }
 
-    // MARK: Actions
-
     @objc private func openAccess() { open(.access) }
     @objc private func openSnapshot() { open(.snapshot) }
 
     private func open(_ permission: Permission) {
         chosen = permission
         permission == .access ? WindowAccess.request() : Snapshot.request()
-        // Opened any sooner, System Settings would cover the alert.
         opening = (permission == .access ? WindowAccess.settings : Snapshot.settings, Date().addingTimeInterval(0.6))
         refresh()
     }

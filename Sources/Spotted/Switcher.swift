@@ -173,6 +173,13 @@ final class Switcher: NSObject, NSWindowDelegate {
             let places = recent.indices.filter { ids.contains(recent[$0]) }
             for (place, id) in zip(places, ids) { recent[place] = id }
         }
+        // A window left out as a dialog may be an ordinary one that only looks like it, such as Settings centered
+        // over a larger window. Remembered second, it counts once it is no longer in front. A real dialog never
+        // shows in the window list, so it drops out.
+        if let first = stacked.first?.id, first != front {
+            recent.removeAll { $0 == first }
+            recent.insert(first, at: 1)
+        }
         // Closed windows sink to the end and drop off.
         recent = Array(recent.prefix(500))
     }

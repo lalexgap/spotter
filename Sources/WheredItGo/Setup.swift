@@ -32,7 +32,8 @@ final class Setup: NSObject, NSWindowDelegate {
 
     var shortcut = (label: Shortcut.saved.label, isTaken: false) { didSet { refresh() } }
 
-    /// Set once the user closes setup, so it opens by itself only until then.
+    /// True once the user closes setup. Until then it opens by itself at launch,
+    /// which is how it comes back when macOS quits and reopens the app in the middle of it.
     static var wasSeen: Bool {
         get { UserDefaults.standard.bool(forKey: "setupSeen") }
         set { UserDefaults.standard.set(newValue, forKey: "setupSeen") }
@@ -50,9 +51,11 @@ final class Setup: NSObject, NSWindowDelegate {
 
     func show() {
         if !panel.isVisible {
+            Self.wasSeen = false
             shown = nil
             refresh(evenIfHidden: true)
             panel.center()
+            timer?.invalidate()
             timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in self?.tick() }
         }
         panel.orderFrontRegardless()
@@ -66,6 +69,8 @@ final class Setup: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         timer?.invalidate()
+        opening = nil
+        followSettingsUntil = .distantPast
         Self.wasSeen = true
     }
 
@@ -142,7 +147,9 @@ final class Setup: NSObject, NSWindowDelegate {
         let top = panel.frame.maxY
         panel.contentView = stack
         panel.setContentSize(stack.fittingSize)
-        panel.setFrameTopLeftPoint(NSPoint(x: panel.frame.minX, y: top))
+        // Grows downward from a fixed top edge, unless that would push the bottom button off the screen.
+        let floor = panel.screen?.visibleFrame.minY ?? -.infinity
+        panel.setFrameOrigin(NSPoint(x: panel.frame.minX, y: max(top - panel.frame.height, floor)))
     }
 
     private static let accessSteps = hasProtectionOverride ? [

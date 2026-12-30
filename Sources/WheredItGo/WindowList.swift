@@ -15,8 +15,9 @@ struct FoundWindow {
     let id: CGWindowID
     let app: NSRunningApplication
     let appName: String
-    /// Only present when the user has allowed Screen Recording.
-    let title: String?
+    /// Nil until the user allows access.
+    var title: String?
+    var element: AXUIElement?
     /// In AppKit screen coordinates.
     let frame: NSRect
     let place: Place
@@ -38,7 +39,7 @@ enum WindowList {
         let stacking = onScreen.compactMap { $0[kCGWindowNumber as String] as? CGWindowID }
         let depth = Dictionary(stacking.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
 
-        let windows: [FoundWindow] = raw.compactMap { info in
+        var windows: [FoundWindow] = raw.compactMap { info in
             guard info[kCGWindowLayer as String] as? Int == 0,
                   (info[kCGWindowAlpha as String] as? Double ?? 0) > 0,
                   let id = info[kCGWindowNumber as String] as? CGWindowID,
@@ -63,7 +64,14 @@ enum WindowList {
                 id: id, app: app,
                 appName: app.localizedName ?? info[kCGWindowOwnerName as String] as? String ?? "Unknown",
                 title: title?.isEmpty == false ? title : nil,
-                frame: frame, place: place, screen: screen(for: frame) ?? primary)
+                element: nil, frame: frame, place: place, screen: screen(for: frame) ?? primary)
+        }
+
+        let access = WindowAccess.entries(for: windows)
+        for index in windows.indices {
+            guard let entry = access[windows[index].id] else { continue }
+            windows[index].element = entry.element
+            if let title = entry.title, !title.isEmpty { windows[index].title = title }
         }
 
         let stacked = windows.filter { $0.place == .visible }.sorted { depth[$0.id]! < depth[$1.id]! }

@@ -15,6 +15,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "Quit Where'd It Go", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = menu
         registerHotKey()
+
+        // Windows can only be read while their desktop is showing, so read them on each visit.
+        _ = WindowList.current()
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+        ) { _ in _ = WindowList.current() }
     }
 
     /// Opening the app again also opens the finder.

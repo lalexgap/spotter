@@ -12,6 +12,8 @@ final class SearchPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     private let table = NSTableView()
     private let map = MapView()
     private let empty = NSTextField(labelWithString: "No open window matches")
+    private let allow = NSButton(title: "Allow access to search titles and jump to the exact window…", target: nil, action: nil)
+    private var allowHeight: NSLayoutConstraint!
     private let beacon = Beacon()
     private var windows: [FoundWindow] = []
     private var matches: [FoundWindow] = []
@@ -58,7 +60,13 @@ final class SearchPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
         empty.textColor = .secondaryLabelColor
         empty.isHidden = true
 
-        for view in [field, map, scroll, empty] {
+        allow.isBordered = false
+        allow.contentTintColor = .controlAccentColor
+        allow.target = self
+        allow.action = #selector(allowAccess)
+        allowHeight = allow.heightAnchor.constraint(equalToConstant: 0)
+
+        for view in [field, map, scroll, empty, allow] {
             view.translatesAutoresizingMaskIntoConstraints = false
             background.addSubview(view)
         }
@@ -73,7 +81,10 @@ final class SearchPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
             scroll.topAnchor.constraint(equalTo: map.bottomAnchor, constant: 10),
             scroll.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: 8),
             scroll.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -8),
-            scroll.bottomAnchor.constraint(equalTo: background.bottomAnchor, constant: -8),
+            scroll.bottomAnchor.constraint(equalTo: allow.topAnchor),
+            allow.centerXAnchor.constraint(equalTo: background.centerXAnchor),
+            allow.bottomAnchor.constraint(equalTo: background.bottomAnchor, constant: -8),
+            allowHeight,
             empty.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
             empty.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
         ])
@@ -97,6 +108,8 @@ final class SearchPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     private func open() {
         windows = WindowList.current()
         field.stringValue = ""
+        allow.isHidden = WindowAccess.isAllowed
+        allowHeight.constant = allow.isHidden ? 0 : 32
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.screens[0]
         let area = screen.visibleFrame
         panel.setFrameOrigin(NSPoint(x: area.midX - panel.frame.width / 2, y: area.midY - panel.frame.height / 2))
@@ -122,7 +135,7 @@ final class SearchPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     /// Shows up to five rows, keeping the top edge still, so the panel covers as little as possible.
     private func fitHeight() {
         let rows = CGFloat(min(max(matches.count, 1), 5))
-        let height = 212 + rows * (table.rowHeight + table.intercellSpacing.height)
+        let height = 212 + allowHeight.constant + rows * (table.rowHeight + table.intercellSpacing.height)
         var frame = panel.frame
         frame.origin.y = frame.maxY - height
         frame.size.height = height
@@ -150,12 +163,19 @@ final class SearchPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
 
     private func bringForward(_ window: FoundWindow) {
         close()
-        // Reopening is what a Dock click does: it restores a minimized window or switches desktop.
-        if window.place != .visible, let url = window.app.bundleURL {
+        if WindowAccess.isAllowed {
+            WindowAccess.bringForward(window)
+        } else if window.place != .visible, let url = window.app.bundleURL {
+            // Reopening is what a Dock click does: it restores a minimized window or switches desktop.
             NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
         } else {
             window.app.activate(options: .activateAllWindows)
         }
+    }
+
+    @objc private func allowAccess() {
+        close()
+        WindowAccess.request()
     }
 
     @objc private func rowClicked() {

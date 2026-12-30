@@ -128,7 +128,8 @@ enum WindowList {
 
         let stacked = windows.filter { $0.place == .visible }.sorted { depth[$0.id]! < depth[$1.id]! }
         let visible = stacked.enumerated().filter { index, window in
-            !(index + 1 < stacked.count && isDialog(window, attachedTo: stacked[index + 1]))
+            !(index + 1 < stacked.count && window.app == stacked[index + 1].app
+                && isDialog(window.frame, attachedTo: stacked[index + 1].frame))
         }.map(\.element)
         let covered = visible.enumerated().map { index, window in
             var window = window
@@ -172,13 +173,13 @@ enum WindowList {
         return nil
     }
 
-    /// A dialog attached to a window sits directly in front of it, centered and inside its width.
-    private static func isDialog(_ window: FoundWindow, attachedTo parent: FoundWindow) -> Bool {
-        window.app == parent.app
-            && window.frame.width < parent.frame.width
-            && abs(window.frame.midX - parent.frame.midX) <= 1
-            && window.frame.maxY <= parent.frame.maxY
-            && window.frame.maxY > parent.frame.minY
+    /// A dialog attached to a window of the same app sits directly in front of it, centered and inside its width.
+    /// The frames have their origin at the bottom left.
+    static func isDialog(_ frame: NSRect, attachedTo parent: NSRect) -> Bool {
+        frame.width < parent.width
+            && abs(frame.midX - parent.midX) <= 1
+            && frame.maxY <= parent.maxY
+            && frame.maxY > parent.minY
     }
 
     private static func screen(for frame: NSRect) -> NSScreen? {

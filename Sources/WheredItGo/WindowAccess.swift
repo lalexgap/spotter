@@ -21,7 +21,14 @@ enum WindowAccess {
         let title: String?
         /// Nil when the app didn't say.
         let isMinimized: Bool?
+        let tabs: [FoundWindow.Tab]
     }
+
+    /// Tab strips are read only in these apps, matched by the start of the bundle ID, to keep opening the finder fast.
+    private static let browsers = chromiums + ["com.apple.Safari"] + firefoxes
+    private static let chromiums = ["com.google.Chrome", "org.chromium.Chromium", "com.brave.Browser", "com.microsoft.edgemac"]
+    private static let firefoxes = ["org.mozilla.firefox", "org.mozilla.nightly"]
+    private static var askedForTabs: Set<pid_t> = []
 
     static var isAllowed: Bool { AXIsProcessTrusted() }
 
@@ -38,6 +45,9 @@ enum WindowAccess {
     /// Also says which apps answered, because a frozen app's windows are still real.
     static func entries(for windows: [FoundWindow]) -> (entries: [CGWindowID: Entry], answered: Set<pid_t>) {
         guard isAllowed else { return ([:], []) }
+        // Set on the system-wide element, the timeout holds for every element of every app,
+        // so a slow app costs the finder this long at most per question.
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.3)
         let apps = Array(Dictionary(grouping: windows, by: \.app.processIdentifier))
         let remembered = known
         let lock = NSLock()
@@ -47,7 +57,13 @@ enum WindowAccess {
         DispatchQueue.concurrentPerform(iterations: apps.count) { index in
             let (pid, windows) = apps[index]
             let app = AXUIElementCreateApplication(pid)
-            AXUIElementSetMessagingTimeout(app, 0.3)
+            let bundleID = windows.first?.app.bundleIdentifier ?? ""
+            if firefoxes.contains(where: bundleID.hasPrefix), lock.withLock({ askedForTabs.insert(pid).inserted }) {
+                // Firefox describes its tabs only once a screen reader shows up, which setting this announces.
+                // It answers "not implemented" and has them ready a moment later.
+                AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+            }
+            let isBrowser = browsers.contains { bundleID.hasPrefix($0) }
             guard let listed = value(kAXWindowsAttribute, of: app) as? [AXUIElement] else { return }
             _ = lock.withLock { answered.insert(pid) }
             var elements = mainWindow(of: app)
@@ -56,10 +72,14 @@ enum WindowAccess {
                 var id: CGWindowID = 0
                 if windowID(of: element, &id) == .success { elements[id] = element }
             }
+            // A browser that answers slowly, though within its patience, still can't hold the finder up for long.
+            let deadline = Date().addingTimeInterval(0.5)
             for (id, element) in elements {
                 let title = value(kAXTitleAttribute, of: element) as? String
                 let isMinimized = value(kAXMinimizedAttribute, of: element) as? Bool
-                lock.withLock { entries[id] = Entry(element: element, title: title, isMinimized: isMinimized) }
+                let tabs = isBrowser ? backgroundTabs(of: element, until: deadline,
+                                                      namedWithState: chromiums.contains(where: bundleID.hasPrefix)) : []
+                lock.withLock { entries[id] = Entry(element: element, title: title, isMinimized: isMinimized, tabs: tabs) }
             }
         }
         let open = Set(windows.map(\.id))
@@ -68,6 +88,7 @@ enum WindowAccess {
     }
 
     static func bringForward(_ window: FoundWindow) {
+        if let tab = window.tab { AXUIElementPerformAction(tab, kAXPressAction as CFString) }
         if window.app.isHidden { window.app.unhide() }
         if let element = window.element, window.place == .minimized {
             AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
@@ -90,7 +111,6 @@ enum WindowAccess {
     private static func raiseOnceMain(_ window: FoundWindow, tries: Int) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
             let app = AXUIElementCreateApplication(window.app.processIdentifier)
-            AXUIElementSetMessagingTimeout(app, 0.3)
             if let element = mainWindow(of: app)[window.id] {
                 raise(element)
             } else if tries > 1 {
@@ -105,6 +125,48 @@ enum WindowAccess {
     private static func raise(_ element: AXUIElement) {
         AXUIElementSetAttributeValue(element, kAXMainAttribute as CFString, kCFBooleanTrue)
         AXUIElementPerformAction(element, kAXRaiseAction as CFString)
+    }
+
+    /// Tab buttons sit a few levels into a window, at a depth and under a parent that differ by browser.
+    /// This finds the first one, then takes every button in the same strip: its outermost tab group,
+    /// or its parent where there is no tab group. One strip only, because a full-screen Chrome window holds its
+    /// strip more than once. Web pages are skipped: they are large and hold no browser tabs.
+    private static func backgroundTabs(of window: AXUIElement, until deadline: Date, namedWithState: Bool) -> [FoundWindow.Tab] {
+        var level = [(element: window, strip: 0, inTabGroup: false)]
+        var buttons: [AXUIElement] = []
+        var chosen: Int?
+        var count = 0
+        // Chrome's side tab strip puts tabs up to 13 levels down.
+        for _ in 0...15 where !level.isEmpty {
+            var next: [(element: AXUIElement, strip: Int, inTabGroup: Bool)] = []
+            for (element, strip, inTabGroup) in level where chosen == nil || strip == chosen {
+                guard Date() < deadline else { return [] }
+                let found = values([kAXRoleAttribute, kAXSubroleAttribute, kAXChildrenAttribute], of: element)
+                let role = found[0] as? String
+                if found[1] as? String == "AXTabButton" {
+                    chosen = chosen ?? strip
+                    if strip == chosen { buttons.append(element) }
+                } else if role != "AXWebArea" {
+                    count += 1
+                    let below = inTabGroup ? strip : count
+                    next += (found[2] as? [AXUIElement] ?? []).map { ($0, below, inTabGroup || role == kAXTabGroupRole) }
+                }
+            }
+            level = next
+        }
+        return buttons.compactMap { button in
+            guard Date() < deadline else { return nil }
+            let found = values([kAXTitleAttribute, kAXValueAttribute], of: button)
+            // The selected tab is what the window shows, so the window's own row covers it.
+            guard var title = found[0] as? String, found[1] as? Bool != true else { return nil }
+            if namedWithState {
+                // Chrome adds a tab's state to its name. These are the English endings seen so far.
+                title = title.replacingOccurrences(
+                    of: #"( - (Pinned|Part of unnamed group|Part of group [^-]*|(High m|M)emory usage - \d[^-]*))+$"#,
+                    with: "", options: .regularExpression)
+            }
+            return title.isEmpty ? nil : FoundWindow.Tab(title: title, element: button)
+        }
     }
 
     private static func mainWindow(of app: AXUIElement) -> [CGWindowID: AXUIElement] {
@@ -125,6 +187,13 @@ enum WindowAccess {
             event[0x08] = phase
             _ = postEvent?(&process, &event)
         }
+    }
+
+    /// Several attributes in one round trip. A missing one comes back as something that is neither text nor a list.
+    private static func values(_ attributes: [String], of element: AXUIElement) -> [AnyObject?] {
+        var values: CFArray?
+        AXUIElementCopyMultipleAttributeValues(element, attributes as CFArray, [], &values)
+        return values as? [AnyObject] ?? attributes.map { _ in nil }
     }
 
     private static func value(_ attribute: String, of element: AXUIElement) -> AnyObject? {

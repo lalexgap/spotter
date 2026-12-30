@@ -162,9 +162,17 @@ final class SearchPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     private func light() {
         let selected = selected
         let isSearching = !field.stringValue.isEmpty
+        // A window lights up once, however many of its tabs match: for the selected row, or else its best match.
+        var lit: [(number: Int, window: FoundWindow)] = []
+        for (row, match) in matches.enumerated() where isSearching || row == table.selectedRow {
+            if let same = lit.firstIndex(where: { $0.window.id == match.id }) {
+                if row == table.selectedRow { lit[same] = (row + 1, match) }
+            } else {
+                lit.append((row + 1, match))
+            }
+        }
         map.show(windows, matches: isSearching ? matches : [], selected: selected)
-        beacon.show(isSearching ? matches : selected.map { [$0] } ?? [], selected: selected,
-                    snapshot: selected.flatMap { snapshots[$0.id] })
+        beacon.show(lit, selected: selected, snapshot: selected.flatMap { snapshots[$0.id] })
 
         snapshotTask?.cancel()
         guard let selected, snapshots[selected.id] == nil, Snapshot.isAllowed else { return }
@@ -238,6 +246,10 @@ final class SearchPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     }
 
     private static func describe(_ window: FoundWindow) -> String {
+        window.tab == nil ? place(of: window) : "Tab · \(place(of: window))"
+    }
+
+    private static func place(of window: FoundWindow) -> String {
         switch window.place {
         case .visible:
             let screen = window.screen.localizedName

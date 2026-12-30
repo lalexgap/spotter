@@ -4,7 +4,7 @@ import AppKit
 final class Beacon {
     private var overlays: [NSWindow] = []
 
-    func show(_ matches: [FoundWindow], selected: FoundWindow?, snapshot: CGImage?) {
+    func show(_ matches: [(number: Int, window: FoundWindow)], selected: FoundWindow?, snapshot: CGImage?) {
         let screens = NSScreen.screens
         if overlays.map(\.frame) != screens.map(\.frame) {
             hide()
@@ -12,9 +12,9 @@ final class Beacon {
         }
         for overlay in overlays {
             let view = overlay.contentView as! BeaconView
-            view.matches = matches.enumerated().filter {
-                $1.place == .visible || (snapshot != nil && $1.id == selected?.id)
-            }.map { ($0 + 1, $1) }
+            view.matches = matches.filter {
+                $0.window.place == .visible || (snapshot != nil && $0.window.id == selected?.id)
+            }
             view.selectedID = selected?.id
             view.snapshot = snapshot
             view.needsDisplay = true

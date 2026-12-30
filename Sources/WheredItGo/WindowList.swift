@@ -35,6 +35,15 @@ struct FoundWindow {
     let screen: NSScreen
     /// The app whose window covers the middle of this one.
     var coveredBy: String?
+    /// The browser tabs this window isn't showing.
+    var tabs: [Tab] = []
+    /// Set on a search result that stands for one of those tabs. Its title is then the tab's.
+    var tab: AXUIElement?
+
+    struct Tab {
+        let title: String
+        let element: AXUIElement
+    }
 }
 
 enum WindowList {
@@ -86,6 +95,7 @@ enum WindowList {
             guard let entry = access[windows[index].id] else { continue }
             windows[index].element = entry.element
             if let title = entry.title, !title.isEmpty { windows[index].title = title }
+            windows[index].tabs = entry.tabs
             if entry.isMinimized == true { windows[index].place = .minimized }
         }
         // Apps also keep invisible windows around, such as ones they closed but hold on to.
@@ -120,7 +130,15 @@ enum WindowList {
     static func search(_ query: String, in windows: [FoundWindow]) -> [FoundWindow] {
         let query = query.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty else { return windows }
-        return windows.enumerated()
+        let rows = windows.flatMap { window in
+            [window] + window.tabs.map { tab in
+                var row = window
+                row.title = tab.title
+                row.tab = tab.element
+                return row
+            }
+        }
+        return rows.enumerated()
             .compactMap { index, window in score(query, window).map { (score: $0, index: index, window: window) } }
             .sorted { ($0.score, $0.index) < ($1.score, $1.index) }
             .map(\.window)
@@ -131,10 +149,13 @@ enum WindowList {
         func starts(_ text: String) -> Bool {
             text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive, .anchored]) != nil
         }
-        let words = window.appName.split { !$0.isLetter && !$0.isNumber }.map(String.init)
-        if starts(window.appName) { return 0 }
-        if words.contains(where: starts) || starts(String(words.compactMap(\.first))) { return 1 }
-        if window.appName.localizedStandardContains(query) { return 2 }
+        // A tab is found by its own title only, or an app's name would list every tab it has open.
+        if window.tab == nil {
+            let words = window.appName.split { !$0.isLetter && !$0.isNumber }.map(String.init)
+            if starts(window.appName) { return 0 }
+            if words.contains(where: starts) || starts(String(words.compactMap(\.first))) { return 1 }
+            if window.appName.localizedStandardContains(query) { return 2 }
+        }
         if window.title?.localizedStandardContains(query) == true { return 3 }
         return nil
     }

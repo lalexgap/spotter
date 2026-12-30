@@ -1,6 +1,6 @@
 import AppKit
 
-/// Takes typing without making Window Radar the active app.
+/// Takes typing without making Where'd It Go the active app.
 private final class KeyPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }

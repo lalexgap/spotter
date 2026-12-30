@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "WindowRadar",
+    name: "WheredItGo",
     platforms: [.macOS(.v14)],
-    targets: [.executableTarget(name: "WindowRadar")]
+    targets: [.executableTarget(name: "WheredItGo")]
 )

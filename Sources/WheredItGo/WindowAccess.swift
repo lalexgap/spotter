@@ -25,8 +25,8 @@ enum WindowAccess {
     }
 
     /// Tab strips are read only in these apps, matched by the start of the bundle ID, to keep opening the finder fast.
-    private static let browsers = ["com.google.Chrome", "org.chromium.Chromium", "com.brave.Browser", "com.microsoft.edgemac",
-                                   "com.apple.Safari"] + firefoxes
+    private static let browsers = chromiums + ["com.apple.Safari"] + firefoxes
+    private static let chromiums = ["com.google.Chrome", "org.chromium.Chromium", "com.brave.Browser", "com.microsoft.edgemac"]
     private static let firefoxes = ["org.mozilla.firefox", "org.mozilla.nightly"]
     private static var askedForTabs: Set<pid_t> = []
 
@@ -77,7 +77,8 @@ enum WindowAccess {
             for (id, element) in elements {
                 let title = value(kAXTitleAttribute, of: element) as? String
                 let isMinimized = value(kAXMinimizedAttribute, of: element) as? Bool
-                let tabs = isBrowser ? backgroundTabs(of: element, until: deadline) : []
+                let tabs = isBrowser ? backgroundTabs(of: element, until: deadline,
+                                                      namedWithState: chromiums.contains(where: bundleID.hasPrefix)) : []
                 lock.withLock { entries[id] = Entry(element: element, title: title, isMinimized: isMinimized, tabs: tabs) }
             }
         }
@@ -130,7 +131,7 @@ enum WindowAccess {
     /// This finds the first one, then takes every button in the same strip: its outermost tab group,
     /// or its parent where there is no tab group. One strip only, because a full-screen Chrome window holds its
     /// strip more than once. Web pages are skipped: they are large and hold no browser tabs.
-    private static func backgroundTabs(of window: AXUIElement, until deadline: Date) -> [FoundWindow.Tab] {
+    private static func backgroundTabs(of window: AXUIElement, until deadline: Date, namedWithState: Bool) -> [FoundWindow.Tab] {
         var level = [(element: window, strip: 0, inTabGroup: false)]
         var buttons: [AXUIElement] = []
         var chosen: Int?
@@ -158,10 +159,12 @@ enum WindowAccess {
             let found = values([kAXTitleAttribute, kAXValueAttribute], of: button)
             // The selected tab is what the window shows, so the window's own row covers it.
             guard var title = found[0] as? String, found[1] as? Bool != true else { return nil }
-            // Chrome adds a tab's state to its name. These are the English endings seen so far.
-            title = title.replacingOccurrences(
-                of: #"( - (Pinned|Part of unnamed group|Part of group [^-]*|(High m|M)emory usage - [^-]*))+$"#,
-                with: "", options: .regularExpression)
+            if namedWithState {
+                // Chrome adds a tab's state to its name. These are the English endings seen so far.
+                title = title.replacingOccurrences(
+                    of: #"( - (Pinned|Part of unnamed group|Part of group [^-]*|(High m|M)emory usage - \d[^-]*))+$"#,
+                    with: "", options: .regularExpression)
+            }
             return title.isEmpty ? nil : FoundWindow.Tab(title: title, element: button)
         }
     }

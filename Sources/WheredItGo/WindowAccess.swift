@@ -81,16 +81,22 @@ enum WindowAccess {
         if let element = window.element {
             raise(element)
         } else {
-            // Focusing it can make it the app's main window, which gives it an element.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                let app = AXUIElementCreateApplication(window.app.processIdentifier)
-                AXUIElementSetMessagingTimeout(app, 0.3)
-                if let element = mainWindow(of: app)[window.id] {
-                    raise(element)
-                } else if window.place != .visible, let url = window.app.bundleURL {
-                    // What a Dock click does: goes to the app, if not to this exact window.
-                    NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
-                }
+            raiseOnceMain(window, tries: 5)
+        }
+    }
+
+    /// Focusing a window can make it the app's main window, which gives it an element. Apps take a moment to do that.
+    private static func raiseOnceMain(_ window: FoundWindow, tries: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            let app = AXUIElementCreateApplication(window.app.processIdentifier)
+            AXUIElementSetMessagingTimeout(app, 0.3)
+            if let element = mainWindow(of: app)[window.id] {
+                raise(element)
+            } else if tries > 1 {
+                raiseOnceMain(window, tries: tries - 1)
+            } else if window.place != .visible, let url = window.app.bundleURL {
+                // What a Dock click does: goes to the app, if not to this exact window.
+                NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
             }
         }
     }

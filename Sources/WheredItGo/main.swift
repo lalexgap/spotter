@@ -1,6 +1,6 @@
 import AppKit
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let hotKey = HotKey()
     private let findItem = NSMenuItem(title: "Find a Window", action: #selector(findWindow), keyEquivalent: "")
@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "Change Shortcut…", action: #selector(changeShortcut), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Where'd It Go", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.delegate = self
         statusItem.menu = menu
         useShortcut(.saved)
 
@@ -31,6 +32,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func findWindow() { search.toggle() }
+
+    /// Another app may have let go of the shortcut since it was last asked for.
+    func menuWillOpen(_ menu: NSMenu) { useShortcut(.saved) }
 
     @objc private func changeShortcut() {
         // Released while asking, so pressing the current shortcut doesn't open the finder.

@@ -85,6 +85,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switcher.step(by, holding: switching.shortcut.flags.intersection([.control, .option, .command]))
     }
 
+    /// The finder's choices count in the switcher's order of use.
+    func windowBroughtForward() { switcher.noteOrderSoon() }
+
     @objc func showSetup() { setup.show() }
 
     /// Another app may have let go of a shortcut since it was last asked for.

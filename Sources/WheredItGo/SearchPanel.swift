@@ -186,6 +186,7 @@ final class SearchPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     private func bringForward(_ window: FoundWindow) {
         close()
         WindowAccess.bringForward(window)
+        (NSApp.delegate as? AppDelegate)?.windowBroughtForward()
     }
 
     @objc private func allowAccess() {

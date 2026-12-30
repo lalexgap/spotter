@@ -39,11 +39,15 @@ final class Switcher: NSObject, NSWindowDelegate {
             workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.noteOrder() }
         }
         // Nothing announces a click on another window of the app in front, and by the next opening the windows may
-        // be stacked as before. Watching for clicks takes no permission. The window comes forward a moment later.
-        NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] _ in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self?.noteOrder() }
-        }
+        // be stacked as before. Watching for clicks takes no permission.
+        NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] _ in self?.noteOrderSoon() }
         noteOrder()
+    }
+
+    /// For a change of window that nothing announces: a click, or this app bringing forward another window
+    /// of the app already in front. The window comes forward a moment later.
+    func noteOrderSoon() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.noteOrder() }
     }
 
     /// Opens on the window used before this one, or moves along when already open.
@@ -98,7 +102,9 @@ final class Switcher: NSObject, NSWindowDelegate {
         reveal?.cancel()
         pictureTask?.cancel()
         panel.orderOut(nil)
-        if switching { WindowAccess.bringForward(windows[grid.selected]) }
+        guard switching else { return }
+        WindowAccess.bringForward(windows[grid.selected])
+        noteOrderSoon()
     }
 
     func windowDidResignKey(_ notification: Notification) { close(switching: false) }

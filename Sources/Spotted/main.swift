@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 
 /// Something the menu and a shortcut both start. The shortcut is saved between launches.
 private final class Command {
@@ -35,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var search = SearchPanel()
     private let switcher = Switcher()
     private let setup = Setup()
+    private let atLogin = NSMenuItem(title: "Open at Login", action: #selector(toggleAtLogin), keyEquivalent: "")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem.button?.image = NSImage(systemSymbolName: "dot.viewfinder", accessibilityDescription: "Spotted")
@@ -52,6 +54,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             use(command.shortcut, for: command)
         }
         menu.addItem(change)
+        atLogin.target = self
+        menu.addItem(atLogin)
         menu.addItem(withTitle: "Set Up…", action: #selector(showSetup), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Spotted", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -93,6 +97,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Another app may have let go of a shortcut since it was last asked for.
     func menuWillOpen(_ menu: NSMenu) {
         for command in [find, switching] { use(command.shortcut, for: command) }
+        // Read each time, because it can also be turned off in System Settings.
+        atLogin.state = SMAppService.mainApp.status == .enabled ? .on : .off
+    }
+
+    @objc private func toggleAtLogin() {
+        let service = SMAppService.mainApp
+        do {
+            if service.status == .enabled { try service.unregister() } else { try service.register() }
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Couldn't change Open at Login"
+            alert.informativeText = error.localizedDescription
+            _ = alert.runTakingKeys()
+        }
     }
 
     func changeFindShortcut() { change(find) }

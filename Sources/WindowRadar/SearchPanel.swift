@@ -29,9 +29,7 @@ final class SearchPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
         let background = NSVisualEffectView()
         background.material = .menu
         background.state = .active
-        background.wantsLayer = true
-        background.layer?.cornerRadius = 16
-        background.layer?.masksToBounds = true
+        background.maskImage = Self.roundedMask(radius: 16)
         panel.contentView = background
 
         field.placeholderString = "Find a window"
@@ -81,6 +79,17 @@ final class SearchPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
         ])
     }
 
+    private static func roundedMask(radius: CGFloat) -> NSImage {
+        let side = radius * 2 + 1
+        let mask = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            return true
+        }
+        mask.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+        mask.resizingMode = .stretch
+        return mask
+    }
+
     func toggle() {
         panel.isVisible ? close() : open()
     }
@@ -105,8 +114,19 @@ final class SearchPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
         matches = WindowList.search(field.stringValue, in: windows)
         table.reloadData()
         empty.isHidden = !matches.isEmpty
+        fitHeight()
         if !matches.isEmpty { select(0) }
         light()
+    }
+
+    /// Shows up to five rows, keeping the top edge still, so the panel covers as little as possible.
+    private func fitHeight() {
+        let rows = CGFloat(min(max(matches.count, 1), 5))
+        let height = 212 + rows * (table.rowHeight + table.intercellSpacing.height)
+        var frame = panel.frame
+        frame.origin.y = frame.maxY - height
+        frame.size.height = height
+        panel.setFrame(frame, display: true)
     }
 
     private func select(_ row: Int) {

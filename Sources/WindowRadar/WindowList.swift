@@ -66,7 +66,10 @@ enum WindowList {
                 frame: frame, place: place, screen: screen(for: frame) ?? primary)
         }
 
-        let visible = windows.filter { $0.place == .visible }.sorted { depth[$0.id]! < depth[$1.id]! }
+        let stacked = windows.filter { $0.place == .visible }.sorted { depth[$0.id]! < depth[$1.id]! }
+        let visible = stacked.enumerated().filter { index, window in
+            !(index + 1 < stacked.count && isDialog(window, attachedTo: stacked[index + 1]))
+        }.map(\.element)
         let covered = visible.enumerated().map { index, window in
             var window = window
             let center = NSPoint(x: window.frame.midX, y: window.frame.midY)
@@ -96,6 +99,15 @@ enum WindowList {
         if window.appName.localizedStandardContains(query) { return 2 }
         if window.title?.localizedStandardContains(query) == true { return 3 }
         return nil
+    }
+
+    /// A dialog attached to a window sits directly in front of it, centered and inside its width.
+    private static func isDialog(_ window: FoundWindow, attachedTo parent: FoundWindow) -> Bool {
+        window.app == parent.app
+            && window.frame.width < parent.frame.width
+            && abs(window.frame.midX - parent.frame.midX) <= 1
+            && window.frame.maxY <= parent.frame.maxY
+            && window.frame.maxY > parent.frame.minY
     }
 
     private static func screen(for frame: NSRect) -> NSScreen? {

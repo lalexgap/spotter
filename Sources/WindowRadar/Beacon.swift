@@ -50,20 +50,28 @@ private final class BeaconView: NSView {
 
         // The selected window is drawn last so its outline and label stay on top.
         let ordered = matches.filter { $0.window.id != selectedID } + matches.filter { $0.window.id == selectedID }
-        for (_, found) in ordered {
-            NSColor.clear.setFill()
-            NSBezierPath(roundedRect: found.frame.offsetBy(dx: -origin.x, dy: -origin.y), xRadius: 12, yRadius: 12)
-                .fill(using: .copy)
+        NSGraphicsContext.current?.compositingOperation = .clear
+        for (_, found) in ordered where found.coveredBy == nil {
+            NSBezierPath(roundedRect: found.frame.offsetBy(dx: -origin.x, dy: -origin.y), xRadius: 12, yRadius: 12).fill()
         }
-        for (number, found) in ordered {
+        NSGraphicsContext.current?.compositingOperation = .sourceOver
+        for (_, found) in ordered {
             let isSelected = found.id == selectedID
             let rect = found.frame.offsetBy(dx: -origin.x, dy: -origin.y)
             let outline = NSBezierPath(roundedRect: rect.insetBy(dx: -2, dy: -2), xRadius: 13, yRadius: 13)
             outline.lineWidth = isSelected ? 6 : 3
-            if found.coveredBy != nil { outline.setLineDash([14, 8], count: 2, phase: 0) }
+            if found.coveredBy != nil {
+                // Something else is showing here, so tint the spot instead of lighting it up.
+                NSColor.systemYellow.withAlphaComponent(isSelected ? 0.3 : 0.12).setFill()
+                outline.fill()
+                outline.setLineDash([14, 8], count: 2, phase: 0)
+            }
             NSColor.systemYellow.withAlphaComponent(isSelected ? 1 : 0.6).setStroke()
             outline.stroke()
-            drawLabel(for: found, number: number, isSelected: isSelected, in: rect.intersection(bounds))
+        }
+        for (number, found) in ordered {
+            let rect = found.frame.offsetBy(dx: -origin.x, dy: -origin.y)
+            drawLabel(for: found, number: number, isSelected: found.id == selectedID, in: rect.intersection(bounds))
         }
     }
 

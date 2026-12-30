@@ -5,6 +5,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let hotKey = HotKey()
     private let findItem = NSMenuItem(title: "Find a Window", action: #selector(findWindow), keyEquivalent: "")
     private lazy var search = SearchPanel()
+    private let setup = Setup()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem.button?.image = NSImage(systemSymbolName: "dot.radiowaves.left.and.right", accessibilityDescription: "Where'd It Go")
@@ -12,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         findItem.target = self
         menu.addItem(findItem)
         menu.addItem(withTitle: "Change Shortcut…", action: #selector(changeShortcut), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Set Up…", action: #selector(showSetup), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Where'd It Go", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.delegate = self
@@ -23,6 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
         ) { _ in _ = WindowList.current() }
+
+        if !Setup.wasSeen { showSetup() }
     }
 
     /// Opening the app again also opens the finder.
@@ -31,12 +35,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return false
     }
 
-    @objc func findWindow() { search.toggle() }
+    @objc func findWindow() {
+        search.toggle()
+        setup.finderOpened()
+    }
+
+    @objc func showSetup() { setup.show() }
 
     /// Another app may have let go of the shortcut since it was last asked for.
     func menuWillOpen(_ menu: NSMenu) { useShortcut(.saved) }
 
-    @objc private func changeShortcut() {
+    @objc func changeShortcut() {
         // Released while asking, so pressing the current shortcut doesn't open the finder.
         hotKey.unregister()
         let previous = Shortcut.saved
@@ -59,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func useShortcut(_ shortcut: Shortcut) -> Bool {
         let registered = hotKey.register(shortcut)
         findItem.title = "Find a Window (\(shortcut.label)\(registered ? "" : " is taken"))"
+        setup.shortcut = (shortcut.label, !registered)
         return registered
     }
 }

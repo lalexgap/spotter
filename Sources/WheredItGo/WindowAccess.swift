@@ -25,10 +25,11 @@ enum WindowAccess {
 
     static var isAllowed: Bool { AXIsProcessTrusted() }
 
+    static let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
+
+    /// Lists the app in System Settings. Before macOS 27.3 it also shows an alert, the first time.
     static func request() {
-        // Asking lists the app in System Settings. macOS 27.3 shows no prompt, so open the page too.
         _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
-        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
     }
 
     /// An app's own list leaves out windows on other desktops, except its main one, so keep any seen earlier.

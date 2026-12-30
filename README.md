@@ -2,7 +2,7 @@
 
 A Mac menu bar app that finds a lost window. Press Control-Option-W and type an app's name or a window's title. The window lights up on whichever monitor it is on, and Return brings it forward. To use another shortcut, choose Change Shortcut from the menu bar icon.
 
-Two permissions make it better, and the finder links to each one until it is on:
+Two permissions make it better. Setup opens on first launch and walks through turning each one on, and Set Up in the menu bar icon reopens it:
 
 - Accessibility, which macOS 27.3 calls System & App Protection Override, adds title search and jumps to one exact window. Without it, the app searches by app name and brings the whole app forward.
 - Screen Recording shows the selected window on top of everything while you choose, without moving it. It also makes titles on desktops you haven't visited searchable.

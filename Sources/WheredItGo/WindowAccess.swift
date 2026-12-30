@@ -135,7 +135,8 @@ enum WindowAccess {
         var buttons: [AXUIElement] = []
         var chosen: Int?
         var count = 0
-        for _ in 0...10 where !level.isEmpty {
+        // Chrome's side tab strip puts tabs up to 13 levels down.
+        for _ in 0...15 where !level.isEmpty {
             var next: [(element: AXUIElement, strip: Int, inTabGroup: Bool)] = []
             for (element, strip, inTabGroup) in level where chosen == nil || strip == chosen {
                 guard Date() < deadline else { return [] }
@@ -157,8 +158,10 @@ enum WindowAccess {
             let found = values([kAXTitleAttribute, kAXValueAttribute], of: button)
             // The selected tab is what the window shows, so the window's own row covers it.
             guard var title = found[0] as? String, found[1] as? Bool != true else { return nil }
-            // Chrome adds a tab's memory use to its name, in English at least.
-            title = title.replacingOccurrences(of: #" - (High m|M)emory usage - [^-]*$"#, with: "", options: .regularExpression)
+            // Chrome adds a tab's state to its name. These are the English endings seen so far.
+            title = title.replacingOccurrences(
+                of: #"( - (Pinned|Part of unnamed group|Part of group [^-]*|(High m|M)emory usage - [^-]*))+$"#,
+                with: "", options: .regularExpression)
             return title.isEmpty ? nil : FoundWindow.Tab(title: title, element: button)
         }
     }

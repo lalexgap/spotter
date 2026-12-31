@@ -1,11 +1,11 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// Takes typing without making Spotted the active app.
+/// Takes typing without making Spotter the active app.
 final class KeyPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 
-    /// Spotted has no Edit menu to give a text field these.
+    /// Spotter has no Edit menu to give a text field these.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let edits = ["v": #selector(NSText.paste(_:)), "a": #selector(NSText.selectAll(_:)),
                      "x": #selector(NSText.cut(_:)), "c": #selector(NSText.copy(_:))]

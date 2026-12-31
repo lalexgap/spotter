@@ -108,6 +108,7 @@ final class SearchPanel: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     }
 
     private func open() {
+        WindowAccess.stopRetrying()
         windows = WindowList.current()
         field.stringValue = ""
         allow.title = WindowAccess.isAllowed

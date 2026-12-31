@@ -30,7 +30,6 @@ enum WindowAccess {
     private static let browsers = chromiums + ["com.apple.Safari"] + firefoxes
     private static let chromiums = ["com.google.Chrome", "org.chromium.Chromium", "com.brave.Browser", "com.microsoft.edgemac"]
     private static let firefoxes = ["org.mozilla.firefox", "org.mozilla.nightly"]
-    private static var askedForTabs: Set<pid_t> = []
 
     static var isAllowed: Bool { AXIsProcessTrusted() }
 
@@ -60,14 +59,15 @@ enum WindowAccess {
             let (pid, windows) = apps[index]
             let app = AXUIElementCreateApplication(pid)
             let bundleID = windows.first?.app.bundleIdentifier ?? ""
-            if firefoxes.contains(where: bundleID.hasPrefix), lock.withLock({ askedForTabs.insert(pid).inserted }) {
-                // Firefox describes its tabs only once a screen reader shows up, which setting this announces.
-                // It answers "not implemented" and has them ready a moment later.
-                AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
-            }
             let isBrowser = browsers.contains { bundleID.hasPrefix($0) }
             guard let listed = value(kAXWindowsAttribute, of: app) as? [AXUIElement] else { return }
             _ = lock.withLock { answered.insert(pid) }
+            if firefoxes.contains(where: bundleID.hasPrefix) {
+                // Firefox describes its tabs only once something asks for its role. Asked each time, because Firefox
+                // stops again when a window manager turns AXEnhancedUserInterface off. From Firefox 162 this leaves
+                // that flag alone; older ones turn it on themselves, and ESR 115 doesn't answer to this at all.
+                _ = value(kAXRoleAttribute, of: app)
+            }
             var elements = mainWindow(of: app)
             for window in windows where elements[window.id] == nil { elements[window.id] = remembered[window.id] }
             for element in listed {

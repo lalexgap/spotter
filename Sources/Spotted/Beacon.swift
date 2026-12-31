@@ -80,10 +80,12 @@ private final class BeaconView: NSView {
             // Light spills from behind the window onto the dimmed screen: a shadow, in white, of a shape
             // that is itself clipped away. The selected window is lit brightly, the others found faintly.
             // It stays off the other windows that show through, or it would white out their edges. The
-            // selected window still lights one it overlaps, or it would have no light at all on top of it.
+            // selected window, when it shows on top, still lights one it overlaps, or it would have no
+            // light at all there.
+            let onTop = isSelected && (found.coveredBy == nil || snapshot != nil)
             NSGraphicsContext.saveGraphicsState()
             for other in ordered where other.id == found.id
-                || (other.coveredBy == nil && !(isSelected && other.frame.intersects(found.frame))) {
+                || (other.coveredBy == nil && !(onTop && other.frame.intersects(found.frame))) {
                 let around = NSBezierPath(rect: bounds)
                 around.append(path(of: other))
                 around.windingRule = .evenOdd

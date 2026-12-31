@@ -58,9 +58,16 @@ private final class BeaconView: NSView {
         func path(of found: FoundWindow) -> NSBezierPath {
             NSBezierPath(roundedRect: found.frame.offsetBy(dx: -origin.x, dy: -origin.y), xRadius: 12, yRadius: 12)
         }
-        NSGraphicsContext.current?.compositingOperation = .clear
-        for found in ordered where found.coveredBy == nil { path(of: found).fill() }
-        NSGraphicsContext.current?.compositingOperation = .sourceOver
+        // The others found stay a little dimmed, so the selected window is the brightest thing on the
+        // screen even when it lies over one of them and its white light would not show on a white page.
+        for found in ordered where found.coveredBy == nil {
+            NSGraphicsContext.current?.compositingOperation = .clear
+            path(of: found).fill()
+            NSGraphicsContext.current?.compositingOperation = .sourceOver
+            guard found.id != selectedID else { continue }
+            NSColor.black.withAlphaComponent(0.25).setFill()
+            path(of: found).fill()
+        }
         for found in ordered {
             let isSelected = found.id == selectedID
             let rect = found.frame.offsetBy(dx: -origin.x, dy: -origin.y)
@@ -72,9 +79,11 @@ private final class BeaconView: NSView {
 
             // Light spills from behind the window onto the dimmed screen: a shadow, in white, of a shape
             // that is itself clipped away. The selected window is lit brightly, the others found faintly.
-            // It stays off the other windows that show through, or it would white out their edges.
+            // It stays off the other windows that show through, or it would white out their edges. The
+            // selected window still lights one it overlaps, or it would have no light at all on top of it.
             NSGraphicsContext.saveGraphicsState()
-            for other in ordered where other.id == found.id || other.coveredBy == nil {
+            for other in ordered where other.id == found.id
+                || (other.coveredBy == nil && !(isSelected && other.frame.intersects(found.frame))) {
                 let around = NSBezierPath(rect: bounds)
                 around.append(path(of: other))
                 around.windingRule = .evenOdd

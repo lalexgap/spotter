@@ -1,6 +1,6 @@
 # Spotter
 
-Find any window on any screen.
+A free Mac app that lights up the window you lost.
 
 ![The switcher on a laptop, and the selected window lit up on a second monitor](docs/spotter.jpg)
 
@@ -24,10 +24,10 @@ You need macOS 14 or later and Xcode's Command Line Tools. If the tools are miss
 
 | Press | To |
 | --- | --- |
-| Control-Option-W | Open the switcher and type to find a window or a browser tab |
 | Option-Tab, held | Step through windows, most recently used first. Let go to switch |
 | Option-Tab, tapped | Go straight back to the window you used last, even on another desktop |
 | Option-Shift-Tab | Step backward |
+| Control-Option-W | Open the switcher and type to find a window or a browser tab |
 | Arrow keys | Move around the grid |
 | Return, or a click | Switch to the selected window or tab |
 | Escape | Close without switching |

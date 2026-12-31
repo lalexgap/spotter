@@ -104,13 +104,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleAtLogin() {
         let service = SMAppService.mainApp
         do {
-            if service.status == .enabled { try service.unregister() } else { try service.register() }
+            switch service.status {
+            case .enabled: try service.unregister()
+            case .requiresApproval: break
+            default: try service.register()
+            }
         } catch {
             let alert = NSAlert()
             alert.messageText = "Couldn't change Open at Login"
             alert.informativeText = error.localizedDescription
             _ = alert.runTakingKeys()
         }
+        // Once the user stops the app from running in the background in System Settings, only they can allow it again there.
+        if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
     }
 
     func changeFindShortcut() { change(find) }

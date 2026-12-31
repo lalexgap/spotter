@@ -219,7 +219,8 @@ enum WindowAccess {
     /// Sends the window the press and release that macOS sends when it is clicked into focus.
     /// The event's layout is the one yabai found (MIT, Copyright (c) 2019 Åsmund Vikane; see THIRD_PARTY_NOTICES.md).
     private static func makeKey(_ id: CGWindowID, in process: inout ProcessSerialNumber) {
-        // The event declares 0xf8 bytes. macOS 14.7.4 and later can read a little past them, so the buffer is longer.
+        // The event declares 0xf8 bytes, but macOS has been seen reading the 8 after them as an object (crashes
+        // reported on 14.2.1 and 14.7.4), so the buffer is longer and they stay zero.
         var event = [UInt8](repeating: 0, count: 0x100)
         event[0x04] = 0xf8
         event[0x3a] = 0x10

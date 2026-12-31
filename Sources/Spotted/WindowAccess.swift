@@ -64,7 +64,8 @@ enum WindowAccess {
             _ = lock.withLock { answered.insert(pid) }
             if firefoxes.contains(where: bundleID.hasPrefix) {
                 // Firefox describes its tabs only once something asks for its role. Asked each time, because Firefox
-                // stops again when a window manager turns AXEnhancedUserInterface off, which this leaves alone.
+                // stops again when a window manager turns AXEnhancedUserInterface off. From Firefox 162 this leaves
+                // that flag alone; older ones turn it on themselves, and ESR 115 doesn't answer to this at all.
                 _ = value(kAXRoleAttribute, of: app)
             }
             var elements = mainWindow(of: app)

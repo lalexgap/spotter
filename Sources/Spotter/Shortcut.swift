@@ -10,7 +10,7 @@ struct Shortcut: Codable {
 
     static let find = Shortcut(keyCode: UInt16(kVK_ANSI_W),
                                modifiers: NSEvent.ModifierFlags([.control, .option]).rawValue, key: "W")
-    static let switchWindows = Shortcut(keyCode: UInt16(kVK_Tab), modifiers: NSEvent.ModifierFlags.option.rawValue, key: "⇥")
+    static let switchWindows = Shortcut(keyCode: UInt16(kVK_Tab), modifiers: NSEvent.ModifierFlags.option.rawValue, key: "Tab")
 
     var flags: NSEvent.ModifierFlags { NSEvent.ModifierFlags(rawValue: modifiers) }
 
@@ -25,7 +25,7 @@ extension Shortcut {
     init?(_ event: NSEvent) {
         let flags = event.modifierFlags.intersection([.control, .option, .shift, .command])
         guard !flags.isDisjoint(with: [.control, .option, .command]) else { return nil }
-        let named = [kVK_Space: "Space", kVK_Return: "↩", kVK_Tab: "⇥", kVK_Delete: "⌫",
+        let named = [kVK_Space: "Space", kVK_Return: "↩", kVK_Tab: "Tab", kVK_Delete: "⌫",
                      kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_UpArrow: "↑", kVK_DownArrow: "↓",
                      kVK_Escape: "⎋", kVK_ForwardDelete: "⌦", kVK_Home: "↖", kVK_End: "↘", kVK_PageUp: "⇞", kVK_PageDown: "⇟",
                      kVK_F1: "F1", kVK_F2: "F2", kVK_F3: "F3", kVK_F4: "F4", kVK_F5: "F5", kVK_F6: "F6", kVK_F7: "F7",
@@ -83,9 +83,9 @@ final class HotKey {
 
 /// Asks for a new shortcut. The answer is nil if the user cancels, and holds nil if they want no shortcut.
 enum ShortcutPrompt {
-    static func run(current: Shortcut?, canTurnOff: Bool) -> Shortcut?? {
+    static func run(for command: String, current: Shortcut?, canTurnOff: Bool) -> Shortcut?? {
         let alert = NSAlert()
-        alert.messageText = "Press a new shortcut"
+        alert.messageText = "Press a new shortcut for \(command)"
         alert.informativeText = "Include Control, Option or Command. If nothing happens when you press it, another app is using it."
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Cancel")

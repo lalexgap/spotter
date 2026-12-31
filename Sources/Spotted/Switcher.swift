@@ -18,8 +18,8 @@ final class Switcher: NSObject, NSWindowDelegate {
     private var release: Timer?
     private var reveal: DispatchWorkItem?
     private var pictures: [CGWindowID: CGImage] = [:]
-    /// The windows whose picture was taken since the switcher opened.
-    private var fresh: Set<CGWindowID> = []
+    /// How wide a picture each window got since the switcher opened, in pixels.
+    private var fresh: [CGWindowID: CGFloat] = [:]
     private var pictureTask: Task<Void, Never>?
     /// Window IDs, most recently in front first. macOS only tells the order of the windows that are showing,
     /// so this remembers when the others were last in front.
@@ -79,7 +79,7 @@ final class Switcher: NSObject, NSWindowDelegate {
         isOpen = true
         query = ""
         held = modifiers
-        fresh = []
+        fresh = [:]
         self.screen = screen
         layOut()
         grid.selected = by < 0 ? windows.count - 1 : previous
@@ -175,20 +175,21 @@ final class Switcher: NSObject, NSWindowDelegate {
     }
 
     /// Shows the pictures from last time at once, then replaces each with a fresh one, starting over
-    /// with the windows now in the grid. A window with several tabs in the grid is taken once.
+    /// with the windows now in the grid. A window with several tabs in the grid is taken once,
+    /// and again only when a search leaves room for a bigger picture.
     private func takePictures() {
         pictureTask?.cancel()
         pictures = pictures.filter { picture in all.contains { $0.id == picture.key } }
         grid.pictures = pictures
-        var taken = fresh
-        let windows = windows.filter { taken.insert($0.id).inserted }
         let width = grid.pictureWidth * (screen?.backingScaleFactor ?? 2)
+        var taken = Set(fresh.filter { $0.value >= width }.keys)
+        let windows = windows.filter { taken.insert($0.id).inserted }
         pictureTask = Task { @MainActor [weak self] in
             guard let content = await Snapshot.content() else { return }
             for window in windows {
                 let image = await Snapshot.take(window, from: content, width: width)
                 guard !Task.isCancelled, let self else { return }
-                self.fresh.insert(window.id)
+                self.fresh[window.id] = width
                 self.pictures[window.id] = image
                 self.grid.pictures = self.pictures
             }

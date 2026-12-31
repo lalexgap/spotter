@@ -59,14 +59,14 @@ enum WindowAccess {
             let (pid, windows) = apps[index]
             let app = AXUIElementCreateApplication(pid)
             let bundleID = windows.first?.app.bundleIdentifier ?? ""
-            if firefoxes.contains(where: bundleID.hasPrefix) {
-                // Firefox describes its tabs only while a screen reader is around, which setting this announces.
-                // It answers "not implemented" all the same. Asked each time, because other apps turn it back off.
-                AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
-            }
             let isBrowser = browsers.contains { bundleID.hasPrefix($0) }
             guard let listed = value(kAXWindowsAttribute, of: app) as? [AXUIElement] else { return }
             _ = lock.withLock { answered.insert(pid) }
+            if firefoxes.contains(where: bundleID.hasPrefix) {
+                // Firefox describes its tabs only once something asks for its role. Asked each time, because Firefox
+                // stops again when a window manager turns AXEnhancedUserInterface off, which this leaves alone.
+                _ = value(kAXRoleAttribute, of: app)
+            }
             var elements = mainWindow(of: app)
             for window in windows where elements[window.id] == nil { elements[window.id] = remembered[window.id] }
             for element in listed {

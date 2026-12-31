@@ -9,8 +9,9 @@ final class KeyPanel: NSPanel {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let edits = ["v": #selector(NSText.paste(_:)), "a": #selector(NSText.selectAll(_:)),
                      "x": #selector(NSText.cut(_:)), "c": #selector(NSText.copy(_:))]
-        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-           let edit = edits[event.charactersIgnoringModifiers ?? ""], NSApp.sendAction(edit, to: nil, from: self) { return true }
+        // With Command held, `characters` is the Latin letter on every keyboard layout.
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .command,
+           let edit = edits[event.characters?.lowercased() ?? ""], NSApp.sendAction(edit, to: nil, from: self) { return true }
         return super.performKeyEquivalent(with: event)
     }
 }
@@ -70,6 +71,8 @@ final class Switcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
+        field.cell?.usesSingleLineMode = true
+        field.cell?.isScrollable = true
         field.delegate = self
         background.addSubview(field)
 
@@ -155,6 +158,9 @@ final class Switcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         return windows[0].place == .visible && windows[0].app == NSWorkspace.shared.frontmostApplication ? 1 : 0
     }
 
+    /// Spaces alone find nothing in particular.
+    private var isSearching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
+
     private func layOut() {
         guard let screen else { return }
         windows = query.isEmpty ? all : WindowList.search(query, in: all)
@@ -174,7 +180,7 @@ final class Switcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         release?.invalidate()
         release = nil
         layOut()
-        grid.selected = query.isEmpty ? previous : 0
+        grid.selected = isSearching ? 0 : previous
         takePictures()
     }
 
@@ -183,6 +189,7 @@ final class Switcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(held.isEmpty ? field : grid)
         light()
+        grid.announceSelection()
     }
 
     /// Dims the screens and lights up the selected window where it is. While searching, the other windows found light up too.
@@ -191,7 +198,7 @@ final class Switcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         let selected = windows.indices.contains(grid.selected) ? windows[grid.selected] : nil
         // A window lights up once, however many of its tabs match.
         var lit = selected.map { [$0] } ?? []
-        if !query.isEmpty {
+        if isSearching {
             for window in windows where !lit.contains(where: { $0.id == window.id }) { lit.append(window) }
         }
         beacon.show(lit, selected: selected, snapshot: selected.flatMap { snapshots[$0.id] })
@@ -354,11 +361,7 @@ private final class GridView: NSView {
             firstRow = min(max(firstRow, row - rows + 1), row)
             needsDisplay = true
             onSelect?()
-            // The keyboard's focus stays where the typing goes, so VoiceOver has to be told.
-            guard windows.indices.contains(selected), window?.isVisible == true else { return }
-            NSAccessibility.post(element: self, notification: .announcementRequested, userInfo: [
-                .announcement: spoken(windows[selected]), .priority: NSAccessibilityPriorityLevel.high.rawValue,
-            ])
+            announceSelection()
         }
     }
     private(set) var columns = 1
@@ -378,7 +381,8 @@ private final class GridView: NSView {
     private var cell = NSSize.zero
 
     override var isFlipped: Bool { true }
-    override var acceptsFirstResponder: Bool { true }
+    /// A click must not take the keyboard away from the text field.
+    override var acceptsFirstResponder: Bool { !typedInField }
 
     /// How wide a window's picture is drawn, at most.
     var pictureWidth: CGFloat { cell.width - 2 * Self.inset }
@@ -433,6 +437,15 @@ private final class GridView: NSView {
     }
 
     private var cells: [NSAccessibilityElement] = []
+
+    /// The keyboard's focus stays where the typing goes, so VoiceOver has to be told which window is selected.
+    /// Announcements are posted on the app, as Apple's header asks.
+    func announceSelection() {
+        guard windows.indices.contains(selected), window?.isVisible == true else { return }
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+            .announcement: spoken(windows[selected]), .priority: NSAccessibilityPriorityLevel.high.rawValue,
+        ])
+    }
 
     // VoiceOver can't read a drawn grid, so each window showing is described to it.
     override func isAccessibilityElement() -> Bool { true }

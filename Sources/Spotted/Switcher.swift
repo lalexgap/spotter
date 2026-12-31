@@ -141,16 +141,19 @@ final class Switcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
         guard !modifiers.isEmpty else { return show() }
         // Asked for rather than listened for, so it works before the panel is showing and needs no permission.
+        // The timer also shows a panel that is overdue, for keys let go and pressed again around the reveal.
         let release = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in
             if !NSEvent.modifierFlags.contains(modifiers) { self?.close(switching: true) }
+            else if .now() >= pressed + 0.1 { self?.show() }
         }
         RunLoop.main.add(release, forMode: .common)
         self.release = release
         // A quick tap goes straight to the previous window, so nothing flashes up. The wait runs from when
         // the shortcut arrived, so reading the windows uses it up instead of adding to it. After a slow
-        // read it is already over, before the timer has had a look at the keys, so this looks too.
+        // read it is already over, before the timer has had a look at the keys, so this looks too. With
+        // the keys up it leaves the closing to the timer, which comes after a Tab that is still waiting.
         let reveal = DispatchWorkItem { [weak self] in
-            if NSEvent.modifierFlags.contains(modifiers) { self?.show() } else { self?.close(switching: true) }
+            if NSEvent.modifierFlags.contains(modifiers) { self?.show() }
         }
         DispatchQueue.main.asyncAfter(deadline: pressed + 0.1, execute: reveal)
         self.reveal = reveal

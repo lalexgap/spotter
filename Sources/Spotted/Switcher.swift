@@ -37,8 +37,8 @@ final class Switcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     private var release: Timer?
     private var reveal: DispatchWorkItem?
     private var pictures: [CGWindowID: CGImage] = [:]
-    /// How wide a picture each window got since the switcher opened, in pixels.
-    private var fresh: [CGWindowID: CGFloat] = [:]
+    /// The windows whose picture was taken since the switcher opened.
+    private var fresh: Set<CGWindowID> = []
     private var pictureTask: Task<Void, Never>?
     private let beacon = Beacon()
     /// Full-size pictures of the windows selected so far, which the beacon shows on top of whatever covers them.
@@ -132,7 +132,7 @@ final class Switcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         held = modifiers
         field.stringValue = ""
         field.isHidden = !modifiers.isEmpty
-        fresh = [:]
+        fresh = []
         self.screen = screen
         layOut()
         grid.selected = by < 0 ? windows.count - 1 : previous
@@ -161,11 +161,16 @@ final class Switcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     /// Spaces alone find nothing in particular.
     private var isSearching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
+    /// Sizes the panel for every window. It keeps that size and place until it closes,
+    /// so neither the grid nor the typing jumps about as a search narrows it.
     private func layOut() {
         guard let screen else { return }
-        windows = query.isEmpty ? all : WindowList.search(query, in: all)
+        windows = all
         let area = screen.visibleFrame
-        let size = grid.fit(windows, searchingFor: query.isEmpty && !held.isEmpty ? nil : query, typedInField: held.isEmpty,
+        // A search adds a cell for each tab it finds, so someone who opened this to search gets room
+        // for more than a few browser windows themselves. With a key held, stepping matters more than the empty room.
+        let room = held.isEmpty ? max(all.count, min(8, all.count + all.map(\.tabs.count).reduce(0, +))) : all.count
+        let size = grid.fit(windows, roomFor: room, typedInField: held.isEmpty,
                             within: NSSize(width: area.width * 0.9, height: area.height * 0.85))
         panel.setFrame(NSRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2, width: size.width, height: size.height),
                        display: true)
@@ -179,7 +184,8 @@ final class Switcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         query = text
         release?.invalidate()
         release = nil
-        layOut()
+        windows = WindowList.search(query, in: all)
+        grid.show(windows, for: query)
         grid.selected = isSearching ? 0 : previous
         takePictures()
     }
@@ -280,21 +286,20 @@ final class Switcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     }
 
     /// Shows the pictures from last time at once, then replaces each with a fresh one, starting over
-    /// with the windows now in the grid. A window with several tabs in the grid is taken once,
-    /// and again only when a search leaves room for a bigger picture.
+    /// with the windows now in the grid. A window with several tabs in the grid is taken once.
     private func takePictures() {
         pictureTask?.cancel()
         pictures = pictures.filter { picture in all.contains { $0.id == picture.key } }
         grid.pictures = pictures
-        let width = grid.pictureWidth * (screen?.backingScaleFactor ?? 2)
-        var taken = Set(fresh.filter { $0.value >= width }.keys)
+        var taken = fresh
         let windows = windows.filter { taken.insert($0.id).inserted }
+        let width = grid.pictureWidth * (screen?.backingScaleFactor ?? 2)
         pictureTask = Task { @MainActor [weak self] in
             guard let content = await Snapshot.content() else { return }
             for window in windows {
                 let image = await Snapshot.take(window, from: content, width: width)
                 guard !Task.isCancelled, let self else { return }
-                self.fresh[window.id] = width
+                self.fresh.insert(window.id)
                 self.pictures[window.id] = image
                 self.grid.pictures = self.pictures
             }
@@ -370,8 +375,8 @@ private final class GridView: NSView {
     private var firstRow = 0 { didSet { needsDisplay = true } }
     private var scrolled: CGFloat = 0
     private var windows: [FoundWindow] = []
-    /// What the user typed, shown above the windows it found. Empty before they type; nil for no place to type.
-    private var query: String?
+    /// What the user typed, shown above the windows it found.
+    private var query = ""
     /// The switcher's text field shows the typing, so only room is left for it.
     private var typedInField = false
     /// Where the typing shows.
@@ -392,36 +397,45 @@ private final class GridView: NSView {
     /// The windows on the rows that show.
     private var showing: Range<Int> { min(firstRow * columns, windows.count)..<min((firstRow + rows) * columns, windows.count) }
 
-    /// Lays the windows out, smaller when there are many, and returns the size the grid needs.
-    /// When even the smallest layout has no room for them all, the rest scroll into view.
-    func fit(_ windows: [FoundWindow], searchingFor query: String?, typedInField: Bool, within space: NSSize) -> NSSize {
-        self.query = query
+    /// Lays out every window with room for `cells` of them, smaller when there are many, and returns the size
+    /// the grid needs. When even the smallest layout has no room for them all, the rest scroll into view.
+    func fit(_ windows: [FoundWindow], roomFor cells: Int, typedInField: Bool, within space: NSSize) -> NSSize {
         self.typedInField = typedInField
         self.windows = windows
-        let top = query == nil ? 0 : Self.queryHeight
-        var width: CGFloat = 240, fitting = 1
+        query = ""
+        var width: CGFloat = 240, fitting = 1, needed = 1
         repeat {
             cell.width = width
             cell.height = pictureHeight + Self.textHeight + 2 * Self.inset
-            columns = max(1, min(windows.count, Int((space.width - 2 * Self.edge) / cell.width)))
-            fitting = max(1, Int((space.height - 2 * Self.edge - top - Self.footHeight) / cell.height))
+            columns = max(1, min(cells, Int((space.width - 2 * Self.edge) / cell.width)))
+            needed = (cells + columns - 1) / columns
+            fitting = max(1, Int((space.height - 2 * Self.edge - Self.queryHeight - Self.footHeight) / cell.height))
             width -= 20
-        } while allRows > fitting && width >= 120
-        rows = min(allRows, fitting)
+        } while needed > fitting && width >= 120
+        rows = min(needed, fitting)
         firstRow = 0
         scrolled = 0
         needsDisplay = true
-        // With a place to type, wide enough to read it and tall enough to say that nothing matched.
-        return NSSize(width: max(CGFloat(columns) * cell.width + 2 * Self.edge, query == nil ? 0 : 340),
-                      height: CGFloat(rows) * cell.height + 2 * Self.edge + top + (windows.isEmpty ? 44 : 0)
-                          + (allRows > rows ? Self.footHeight : 0))
+        // Wide enough to read the typing, and tall enough to say that no windows are open.
+        // Room for the count of windows out of view is always left, because a search can find more tabs than fit.
+        return NSSize(width: max(CGFloat(columns) * cell.width + 2 * Self.edge, 340),
+                      height: CGFloat(rows) * cell.height + 2 * Self.edge + Self.queryHeight + (windows.isEmpty ? 44 : Self.footHeight))
+    }
+
+    /// Shows what a search found in the layout the grid already has.
+    func show(_ windows: [FoundWindow], for query: String) {
+        self.windows = windows
+        self.query = query
+        firstRow = 0
+        scrolled = 0
+        needsDisplay = true
     }
 
     private func frame(of index: Int) -> NSRect {
-        // Centered, for when a search finds fewer windows than fill the panel's width.
+        // Centered, for when the panel is wider than its few windows.
         let left = (bounds.width - CGFloat(columns) * cell.width) / 2
         return NSRect(x: left + CGFloat(index % columns) * cell.width,
-                      y: Self.edge + (query == nil ? 0 : Self.queryHeight) + CGFloat(index / columns - firstRow) * cell.height,
+                      y: Self.edge + Self.queryHeight + CGFloat(index / columns - firstRow) * cell.height,
                       width: cell.width, height: cell.height)
     }
 
@@ -477,7 +491,7 @@ private final class GridView: NSView {
         let step = Int(scrolled / cell.height)
         guard step != 0 else { return }
         scrolled -= CGFloat(step) * cell.height
-        firstRow = min(max(firstRow + step, 0), allRows - rows)
+        firstRow = min(max(firstRow + step, 0), max(allRows - rows, 0))
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -486,20 +500,21 @@ private final class GridView: NSView {
         NSBezierPath(roundedRect: bounds, xRadius: 16, yRadius: 16).fill()
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
-        if let query {
-            if !typedInField {
-                query.draw(in: queryLine, withAttributes: [.font: NSFont.systemFont(ofSize: 20), .foregroundColor: NSColor.labelColor,
-                                                           .paragraphStyle: paragraph])
-            }
-            if windows.isEmpty {
-                // With neither permission only app names are searched, which someone typing a title can't tell.
-                // Set Up… is the menu item that turns them on.
-                let searchesTitles = WindowAccess.isAllowed || Snapshot.isAllowed
-                let text = query.trimmingCharacters(in: .whitespaces).isEmpty ? "No windows are open"
-                    : searchesTitles ? "No open window matches" : "No app matches. Titles need Set Up…"
-                text.draw(in: queryLine.offsetBy(dx: 0, dy: Self.queryHeight + 6),
-                          withAttributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor])
-            }
+        if !typedInField {
+            // With a key held there is no text field, so this also says that typing works.
+            (query.isEmpty ? "Type to find a window" : query).draw(in: queryLine, withAttributes: [
+                .font: NSFont.systemFont(ofSize: 20), .paragraphStyle: paragraph,
+                .foregroundColor: query.isEmpty ? NSColor.tertiaryLabelColor : NSColor.labelColor,
+            ])
+        }
+        if windows.isEmpty {
+            // With neither permission only app names are searched, which someone typing a title can't tell.
+            // Set Up… is the menu item that turns them on.
+            let searchesTitles = WindowAccess.isAllowed || Snapshot.isAllowed
+            let text = query.trimmingCharacters(in: .whitespaces).isEmpty ? "No windows are open"
+                : searchesTitles ? "No open window matches" : "No app matches. Titles need Set Up…"
+            text.draw(in: queryLine.offsetBy(dx: 0, dy: Self.queryHeight + 6),
+                      withAttributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor])
         }
         if allRows > rows {
             let (above, below) = (showing.lowerBound, windows.count - showing.upperBound)

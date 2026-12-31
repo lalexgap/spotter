@@ -57,6 +57,7 @@ final class Switcher: NSObject, NSWindowDelegate {
     /// Letting go of the `holding` keys switches. With none, the switcher waits for Return or a click.
     func step(_ by: Int, holding modifiers: NSEvent.ModifierFlags = []) {
         guard !isOpen else { return move(by) }
+        WindowAccess.stopRetrying()
         noteOrder()
         let found = WindowList.current()
         recent.removeAll { id in !found.contains { $0.id == id } }

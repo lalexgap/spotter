@@ -87,7 +87,14 @@ enum WindowAccess {
         return (entries, answered)
     }
 
+    /// The wait for a window to get an element, which a later choice calls off.
+    private static var retry: DispatchWorkItem?
+
+    /// For when the user has moved on from the window they last chose.
+    static func stopRetrying() { retry?.cancel() }
+
     static func bringForward(_ window: FoundWindow) {
+        stopRetrying()
         guard isAllowed else {
             if window.place != .visible, let url = window.app.bundleURL {
                 // Reopening is what a Dock click does: it restores a minimized window or switches desktop.
@@ -117,10 +124,18 @@ enum WindowAccess {
     }
 
     /// Focusing a window can make it the app's main window, which gives it an element. Apps take a moment to do that.
+    /// An app that was too slow to list its windows may list this one by now, which is how a minimized one is found.
     private static func raiseOnceMain(_ window: FoundWindow, tries: Int) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+        let retry = DispatchWorkItem {
             let app = AXUIElementCreateApplication(window.app.processIdentifier)
-            if let element = mainWindow(of: app)[window.id] {
+            let listed = { (value(kAXWindowsAttribute, of: app) as? [AXUIElement] ?? []).first { element in
+                var id: CGWindowID = 0
+                return windowID(of: element, &id) == .success && id == window.id
+            } }
+            if let element = mainWindow(of: app)[window.id] ?? listed() {
+                if window.place == .minimized {
+                    AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+                }
                 raise(element)
             } else if tries > 1 {
                 raiseOnceMain(window, tries: tries - 1)
@@ -129,6 +144,8 @@ enum WindowAccess {
                 NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
             }
         }
+        self.retry = retry
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: retry)
     }
 
     private static func raise(_ element: AXUIElement) {
@@ -169,14 +186,22 @@ enum WindowAccess {
             // The selected tab is what the window shows, so the window's own row covers it.
             guard var title = found[0] as? String, found[1] as? Bool != true else { return nil }
             if namedWithState {
-                // Chrome adds a tab's state to its name. These are the English endings seen so far.
-                title = title.replacingOccurrences(
-                    of: #"( - (Pinned|Part of unnamed group|Part of group [^-]*|(High m|M)emory usage - \d[^-]*))+$"#,
-                    with: "", options: .regularExpression)
+                title = title.replacingOccurrences(of: "( - (\(chromeTabStates)))+$", with: "", options: .regularExpression)
             }
             return title.isEmpty ? nil : FoundWindow.Tab(title: title, element: button)
         }
     }
+
+    /// What Chrome adds to a tab's name to describe its state. These are its English endings,
+    /// from the `IDS_TAB_AX_` strings in Chromium's source.
+    private static let chromeTabStates = [
+        "Pinned", "Part of unnamed group", "Part of group [^-]*", #"(High m|M)emory usage - \d[^-]*"#,
+        "Inactive tab", #"\d[^-]* freed up"#, "Audio (playing|muted)", "(Camera|Microphone|Camera and microphone) recording",
+        "(Tab|Desktop) content shared", "Video playing in picture-in-picture mode",
+        "(Bluetooth|USB|HID) device connected", "Bluetooth scan active", "Serial port connected",
+        "Network error", "Crashed", "VR presenting to headset", "(Left|Right|Top|Bottom) view",
+        "Permission requested, press [^-]* to respond",
+    ].joined(separator: "|")
 
     private static func mainWindow(of app: AXUIElement) -> [CGWindowID: AXUIElement] {
         var id: CGWindowID = 0

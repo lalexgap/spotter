@@ -17,6 +17,7 @@ private let copyQueryResult = skyLightCall("SLSWindowQueryResultCopyWindows", (@
 private let advance = skyLightCall("SLSWindowIteratorAdvance", (@convention(c) (AnyObject) -> Bool).self)
 private let iteratorWindow = skyLightCall("SLSWindowIteratorGetWindowID", (@convention(c) (AnyObject) -> CGWindowID).self)
 private let iteratorTags = skyLightCall("SLSWindowIteratorGetTags", (@convention(c) (AnyObject) -> UInt64).self)
+private let iteratorParent = skyLightCall("SLSWindowIteratorGetParentID", (@convention(c) (AnyObject) -> CGWindowID).self)
 /// The window server sets this on minimized windows, on any desktop. Seen on macOS 27.3; where it is missing, nothing changes.
 private let minimizedTag: UInt64 = 1 << 60
 
@@ -67,12 +68,13 @@ enum WindowList {
         else { return [] }
 
         let connection = CGSMainConnectionID()
-        let showingSpaces = currentSpaces(connection)
+        let (showingSpaces, fullScreenSpaces) = desktops(connection)
         let stacking = onScreen.compactMap { $0[kCGWindowNumber as String] as? CGWindowID }
         let depth = Dictionary(stacking.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
 
-        let tags = windowTags(connection, raw.compactMap { $0[kCGWindowNumber as String] as? CGWindowID })
+        let (tags, attached) = serverFacts(connection, raw.compactMap { $0[kCGWindowNumber as String] as? CGWindowID })
         var minimized: Set<CGWindowID> = []
+        var spacesOf: [CGWindowID: [Int]] = [:]
         var windows: [FoundWindow] = raw.compactMap { info in
             guard info[kCGWindowLayer as String] as? Int == 0,
                   (info[kCGWindowAlpha as String] as? Double ?? 0) > 0,
@@ -81,10 +83,13 @@ enum WindowList {
                   let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular,
                   let boundsInfo = info[kCGWindowBounds as String] as? NSDictionary,
                   let bounds = CGRect(dictionaryRepresentation: boundsInfo),
-                  bounds.width >= 60, bounds.height >= 60
+                  bounds.width >= 60, bounds.height >= 60,
+                  // An attached window moves and comes forward with its parent, as a sheet or Chrome's preview of a tab does.
+                  !attached.contains(id)
             else { return nil }
 
             let spaces = Self.spaces(of: id, connection)
+            spacesOf[id] = spaces
             let place: FoundWindow.Place
             if depth[id] != nil { place = .visible }
             else if spaces.isEmpty { return nil }
@@ -100,6 +105,18 @@ enum WindowList {
                 appName: app.localizedName ?? info[kCGWindowOwnerName as String] as? String ?? "Unknown",
                 title: title?.isEmpty == false ? title : nil,
                 element: nil, frame: frame, place: place, screen: screen(for: frame) ?? primary)
+        }
+
+        // A full-screen desktop holds its window's title bar and toolbar in a second window of the app,
+        // across the top of the screen and exactly as wide as the window. Chrome's is tall enough to pass for a window.
+        windows = windows.filter { bar in
+            guard let desktop = spacesOf[bar.id]?.first(where: fullScreenSpaces.contains),
+                  abs(bar.frame.maxY - bar.screen.frame.maxY) <= 1 else { return true }
+            return !windows.contains { window in
+                window.app == bar.app && spacesOf[window.id]?.contains(desktop) == true
+                    && window.frame.minX == bar.frame.minX && window.frame.width == bar.frame.width
+                    && window.frame.height > bar.frame.height
+            }
         }
 
         let (access, answered) = WindowAccess.entries(for: windows)
@@ -190,22 +207,32 @@ enum WindowList {
         return NSScreen.screens.max { overlap($0) < overlap($1) }
     }
 
-    /// The window server's flags for each window. This call answers without any permission.
-    private static func windowTags(_ connection: Int32, _ ids: [CGWindowID]) -> [CGWindowID: UInt64] {
+    /// The window server's flags for each window, and the windows that are attached to another.
+    /// This call answers without any permission.
+    private static func serverFacts(_ connection: Int32, _ ids: [CGWindowID]) -> (tags: [CGWindowID: UInt64], attached: Set<CGWindowID>) {
         guard let queryWindows, let copyQueryResult, let advance, let iteratorWindow, let iteratorTags,
               let query = queryWindows(connection, ids as CFArray, Int32(ids.count))?.takeRetainedValue(),
-              let iterator = copyQueryResult(query)?.takeRetainedValue() else { return [:] }
+              let iterator = copyQueryResult(query)?.takeRetainedValue() else { return ([:], []) }
         var tags: [CGWindowID: UInt64] = [:]
-        while advance(iterator) { tags[iteratorWindow(iterator)] = iteratorTags(iterator) }
-        return tags
+        var attached: Set<CGWindowID> = []
+        while advance(iterator) {
+            let id = iteratorWindow(iterator)
+            tags[id] = iteratorTags(iterator)
+            if let parent = iteratorParent?(iterator), parent != 0 { attached.insert(id) }
+        }
+        return (tags, attached)
     }
 
     private static func spaces(of window: CGWindowID, _ connection: Int32) -> [Int] {
         CGSCopySpacesForWindows(connection, 7, [window] as CFArray)?.takeRetainedValue() as? [Int] ?? []
     }
 
-    private static func currentSpaces(_ connection: Int32) -> Set<Int> {
+    /// The desktops that are showing, and every desktop that holds a full-screen window.
+    private static func desktops(_ connection: Int32) -> (showing: Set<Int>, fullScreen: Set<Int>) {
         let displays = CGSCopyManagedDisplaySpaces(connection)?.takeRetainedValue() as? [[String: Any]] ?? []
-        return Set(displays.compactMap { ($0["Current Space"] as? [String: Any])?["id64"] as? Int })
+        let showing = displays.compactMap { ($0["Current Space"] as? [String: Any])?["id64"] as? Int }
+        let fullScreen = displays.flatMap { $0["Spaces"] as? [[String: Any]] ?? [] }
+            .filter { $0["type"] as? Int == 4 }.compactMap { $0["id64"] as? Int }
+        return (Set(showing), Set(fullScreen))
     }
 }

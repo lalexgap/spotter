@@ -10,7 +10,7 @@ git clone https://github.com/lalexgap/whered-it-go && cd whered-it-go && ./insta
 
 It needs macOS 14 or later and Xcode's Command Line Tools. To update, run `git pull && ./install.sh` in that folder. macOS ties a permission to one exact build, so each install clears both and setup asks for them again.
 
-It also switches windows the way Command-Tab switches apps. Hold Option and press Tab to step through your windows, most recently used first, then let go to switch. With more windows open than fit on the screen, it shows the most recent. Shift goes backward, the arrow keys move around, and Escape cancels. A quick Option-Tab goes straight back to the window you used last, even on another desktop.
+It also switches windows the way Command-Tab switches apps. Hold Option and press Tab to step through your windows, most recently used first, then let go to switch. With more windows open than fit on the screen, it shows the most recent. Shift goes backward, the arrow keys move around, and Escape cancels. Start typing to narrow it to the windows and browser tabs that match; the switcher then stays open until you press Return. A quick Option-Tab goes straight back to the window you used last, even on another desktop.
 
 To use other shortcuts, choose Change Shortcut from the menu bar icon. The switcher's shortcut can also be turned off there, which leaves Option-Tab to other apps.
 

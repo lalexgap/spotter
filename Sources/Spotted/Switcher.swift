@@ -116,6 +116,7 @@ final class Switcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     /// and shows where to type from the start.
     func step(_ by: Int, holding modifiers: NSEvent.ModifierFlags = []) {
         guard !isOpen else { return move(by) }
+        let pressed = DispatchTime.now()
         WindowAccess.stopRetrying()
         noteOrder()
         let found = WindowList.current()
@@ -140,14 +141,21 @@ final class Switcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
         guard !modifiers.isEmpty else { return show() }
         // Asked for rather than listened for, so it works before the panel is showing and needs no permission.
+        // The timer also shows a panel that is overdue, for keys let go and pressed again around the reveal.
         let release = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in
             if !NSEvent.modifierFlags.contains(modifiers) { self?.close(switching: true) }
+            else if .now() >= pressed + 0.1 { self?.show() }
         }
         RunLoop.main.add(release, forMode: .common)
         self.release = release
-        // A quick tap goes straight to the previous window, so nothing flashes up.
-        let reveal = DispatchWorkItem { [weak self] in self?.show() }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: reveal)
+        // A quick tap goes straight to the previous window, so nothing flashes up. The wait runs from when
+        // the shortcut arrived, so reading the windows uses it up instead of adding to it. After a slow
+        // read it is already over, before the timer has had a look at the keys, so this looks too. With
+        // the keys up it leaves the closing to the timer, which comes after a Tab that is still waiting.
+        let reveal = DispatchWorkItem { [weak self] in
+            if NSEvent.modifierFlags.contains(modifiers) { self?.show() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: pressed + 0.1, execute: reveal)
         self.reveal = reveal
     }
 
@@ -192,7 +200,10 @@ final class Switcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
     private func show() {
         guard isOpen, !panel.isVisible else { return }
-        panel.makeKeyAndOrderFront(nil)
+        // The panel is on screen before the slower steps: taking the keyboard, and dimming every monitor.
+        panel.orderFrontRegardless()
+        CATransaction.flush()
+        panel.makeKey()
         panel.makeFirstResponder(held.isEmpty ? field : grid)
         light()
         grid.announceSelection()
@@ -295,13 +306,24 @@ final class Switcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         let windows = windows.filter { taken.insert($0.id).inserted }
         let width = grid.pictureWidth * (screen?.backingScaleFactor ?? 2)
         pictureTask = Task { @MainActor [weak self] in
-            guard let content = await Snapshot.content() else { return }
-            for window in windows {
-                let image = await Snapshot.take(window, from: content, width: width)
-                guard !Task.isCancelled, let self else { return }
-                self.fresh.insert(window.id)
-                self.pictures[window.id] = image
-                self.grid.pictures = self.pictures
+            guard let content = await Snapshot.content(), !Task.isCancelled else { return }
+            // Four at a time. One by one, the last cells of a full grid waited on every picture before theirs,
+            // and more than four at once was no faster.
+            await withTaskGroup(of: (CGWindowID, CGImage?).self) { group in
+                var waiting = windows.makeIterator()
+                var taking = 0
+                while true {
+                    while taking < 4, let window = waiting.next() {
+                        group.addTask { (window.id, await Snapshot.take(window, from: content, width: width)) }
+                        taking += 1
+                    }
+                    guard let (id, image) = await group.next() else { break }
+                    taking -= 1
+                    guard !Task.isCancelled, let self else { return group.cancelAll() }
+                    self.fresh.insert(id)
+                    self.pictures[id] = image
+                    self.grid.pictures = self.pictures
+                }
             }
         }
     }

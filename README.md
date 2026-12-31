@@ -68,7 +68,7 @@ Then delete Spotter from Applications, and the folder you cloned.
 
 ## Limits
 
-- It is built and tested on macOS 27.3 on Apple silicon, and checked on macOS 15.8. macOS 14 and Intel Macs should work but are untried.
+- It is built and tested on macOS 27.3 on Apple silicon, and its main features were checked on macOS 26.7 and 15.8. macOS 14 and Intel Macs should work but are untried.
 - It uses undocumented macOS calls to recognize, picture and switch to minimized windows and windows on other desktops. A macOS update could break it, and it can't ship on the Mac App Store.
 - Windows of apps that live only in the menu bar, and very small windows, are not listed.
 - Windows merged into native macOS tabs, as in Finder or Terminal, are found only by the tab that is showing.
@@ -81,4 +81,4 @@ Then delete Spotter from Applications, and the folder you cloned.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). Credit for code that came from elsewhere is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

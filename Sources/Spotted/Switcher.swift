@@ -146,9 +146,12 @@ final class Switcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         }
         RunLoop.main.add(release, forMode: .common)
         self.release = release
-        // A quick tap goes straight to the previous window, so nothing flashes up. The wait runs from the
-        // key press, so reading the windows uses it up instead of adding to it.
-        let reveal = DispatchWorkItem { [weak self] in self?.show() }
+        // A quick tap goes straight to the previous window, so nothing flashes up. The wait runs from when
+        // the shortcut arrived, so reading the windows uses it up instead of adding to it. After a slow
+        // read it is already over, before the timer has had a look at the keys.
+        let reveal = DispatchWorkItem { [weak self] in
+            if NSEvent.modifierFlags.contains(modifiers) { self?.show() }
+        }
         DispatchQueue.main.asyncAfter(deadline: pressed + 0.1, execute: reveal)
         self.reveal = reveal
     }

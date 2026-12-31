@@ -6,6 +6,8 @@ It also switches windows the way Command-Tab switches apps. Hold Option and pres
 
 To use other shortcuts, choose Change Shortcut from the menu bar icon. The switcher's shortcut can also be turned off there, which leaves Option-Tab to other apps.
 
+To have it running whenever you use your Mac, choose Open at Login from the same menu.
+
 Two permissions make it better. Setup opens on first launch and walks through turning each one on, and Set Up in the menu bar icon reopens it:
 
 - Accessibility, which macOS 27.3 calls System & App Protection Override, adds title search and jumps to one exact window. Without it, the app searches by app name and brings the whole app forward. It also finds browser tabs by title in Chrome, Firefox and Safari, and Return switches to the tab. Firefox only describes its tabs to assistive apps, so Spotted asks it to turn that support on.

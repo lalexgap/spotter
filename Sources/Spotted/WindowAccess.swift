@@ -21,6 +21,8 @@ enum WindowAccess {
         let title: String?
         /// Nil when the app didn't say.
         let isMinimized: Bool?
+        /// False for the odd windows apps keep, such as Chrome's preview of a tab.
+        let isStandard: Bool
         let tabs: [FoundWindow.Tab]
     }
 
@@ -75,11 +77,14 @@ enum WindowAccess {
             // A browser that answers slowly, though within its patience, still can't hold the finder up for long.
             let deadline = Date().addingTimeInterval(0.5)
             for (id, element) in elements {
-                let title = value(kAXTitleAttribute, of: element) as? String
-                let isMinimized = value(kAXMinimizedAttribute, of: element) as? Bool
+                let found = values([kAXTitleAttribute, kAXMinimizedAttribute, kAXSubroleAttribute], of: element)
+                let (title, isMinimized) = (found[0] as? String, found[1] as? Bool)
+                let isStandard = found[2] as? String == kAXStandardWindowSubrole
                 let tabs = isBrowser ? backgroundTabs(of: element, until: deadline,
                                                       namedWithState: chromiums.contains(where: bundleID.hasPrefix)) : []
-                lock.withLock { entries[id] = Entry(element: element, title: title, isMinimized: isMinimized, tabs: tabs) }
+                lock.withLock {
+                    entries[id] = Entry(element: element, title: title, isMinimized: isMinimized, isStandard: isStandard, tabs: tabs)
+                }
             }
         }
         let open = Set(windows.map(\.id))
@@ -200,7 +205,8 @@ enum WindowAccess {
         "(Tab|Desktop) content shared", "Video playing in picture-in-picture mode",
         "(Bluetooth|USB|HID) device connected", "Bluetooth scan active", "Serial port connected",
         "Network error", "Crashed", "VR presenting to headset", "(Left|Right|Top|Bottom) view",
-        "Permission requested, press [^-]* to respond",
+        "Permission requested, press [^-]* to respond", "Agent (is working on this tab|needs your input|finished working on this tab)",
+        "You're sharing this tab with AI Mode",
     ].joined(separator: "|")
 
     private static func mainWindow(of app: AXUIElement) -> [CGWindowID: AXUIElement] {

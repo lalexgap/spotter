@@ -148,7 +148,7 @@ final class Switcher: NSObject, NSWindowDelegate {
 
     private func noteOrder() {
         let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        let stacked: [(id: CGWindowID, app: pid_t, frame: NSRect)] = all.compactMap { info in
+        var stacked: [(id: CGWindowID, app: pid_t, frame: NSRect)] = all.compactMap { info in
             guard info[kCGWindowLayer as String] as? Int == 0, (info[kCGWindowAlpha as String] as? Double ?? 0) > 0,
                   let id = info[kCGWindowNumber as String] as? CGWindowID,
                   let bounds = (info[kCGWindowBounds as String] as? NSDictionary).flatMap(CGRect.init(dictionaryRepresentation:)),
@@ -157,6 +157,10 @@ final class Switcher: NSObject, NSWindowDelegate {
             return (id, info[kCGWindowOwnerPID as String] as? pid_t ?? 0,
                     NSRect(x: bounds.minX, y: -bounds.maxY, width: bounds.width, height: bounds.height))
         }
+        // A full-screen window's toolbar and anything attached to a window sit in front of the window in use.
+        let parts = WindowList.toolbars(among: stacked)
+            .union(WindowList.serverFacts(CGSMainConnectionID(), stacked.map(\.id)).attached)
+        stacked.removeAll { parts.contains($0.id) }
         // A Save dialog is in front of its window, but the window is the one in use. The window list leaves dialogs out too.
         let showing = stacked.enumerated().filter { index, window in
             !(index + 1 < stacked.count && window.app == stacked[index + 1].app

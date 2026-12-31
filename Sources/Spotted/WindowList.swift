@@ -68,13 +68,12 @@ enum WindowList {
         else { return [] }
 
         let connection = CGSMainConnectionID()
-        let (showingSpaces, fullScreenSpaces) = desktops(connection)
+        let showingSpaces = desktops(connection).showing
         let stacking = onScreen.compactMap { $0[kCGWindowNumber as String] as? CGWindowID }
         let depth = Dictionary(stacking.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
 
         let (tags, attached) = serverFacts(connection, raw.compactMap { $0[kCGWindowNumber as String] as? CGWindowID })
         var minimized: Set<CGWindowID> = []
-        var spacesOf: [CGWindowID: [Int]] = [:]
         var windows: [FoundWindow] = raw.compactMap { info in
             guard info[kCGWindowLayer as String] as? Int == 0,
                   (info[kCGWindowAlpha as String] as? Double ?? 0) > 0,
@@ -83,13 +82,10 @@ enum WindowList {
                   let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular,
                   let boundsInfo = info[kCGWindowBounds as String] as? NSDictionary,
                   let bounds = CGRect(dictionaryRepresentation: boundsInfo),
-                  bounds.width >= 60, bounds.height >= 60,
-                  // An attached window moves and comes forward with its parent, as a sheet or Chrome's preview of a tab does.
-                  !attached.contains(id)
+                  bounds.width >= 60, bounds.height >= 60
             else { return nil }
 
             let spaces = Self.spaces(of: id, connection)
-            spacesOf[id] = spaces
             let place: FoundWindow.Place
             if depth[id] != nil { place = .visible }
             else if spaces.isEmpty { return nil }
@@ -107,17 +103,8 @@ enum WindowList {
                 element: nil, frame: frame, place: place, screen: screen(for: frame) ?? primary)
         }
 
-        // A full-screen desktop holds its window's title bar and toolbar in a second window of the app,
-        // across the top of the screen and exactly as wide as the window. Chrome's is tall enough to pass for a window.
-        windows = windows.filter { bar in
-            guard let desktop = spacesOf[bar.id]?.first(where: fullScreenSpaces.contains),
-                  abs(bar.frame.maxY - bar.screen.frame.maxY) <= 1 else { return true }
-            return !windows.contains { window in
-                window.app == bar.app && spacesOf[window.id]?.contains(desktop) == true
-                    && window.frame.minX == bar.frame.minX && window.frame.width == bar.frame.width
-                    && window.frame.height > bar.frame.height
-            }
-        }
+        let bars = toolbars(among: windows.map { ($0.id, $0.app.processIdentifier, $0.frame) })
+        windows.removeAll { bars.contains($0.id) }
 
         let (access, answered) = WindowAccess.entries(for: windows)
         for index in windows.indices {
@@ -132,6 +119,9 @@ enum WindowList {
         windows.removeAll { window in
             guard answered.contains(window.app.processIdentifier), !minimized.contains(window.id) else { return false }
             let entry = access[window.id]
+            // An attached window moves and comes forward with its parent, as a sheet or Chrome's preview of a tab does.
+            // Some apps attach ordinary windows too, and those stay.
+            if attached.contains(window.id), entry?.isStandard != true { return true }
             switch window.place {
             case .visible: return false
             case .minimized: return entry == nil || entry?.isMinimized == false
@@ -199,6 +189,23 @@ enum WindowList {
             && frame.maxY > parent.minY
     }
 
+    /// A full-screen window's title bar and toolbar are a second window of the app on the same desktop:
+    /// exactly as wide, shorter, and starting no lower. Chrome's is tall enough to pass for a window.
+    /// The frames have their origin at the bottom left.
+    static func toolbars(among windows: [(id: CGWindowID, app: pid_t, frame: NSRect)]) -> Set<CGWindowID> {
+        let connection = CGSMainConnectionID()
+        var fullScreen: Set<Int>?
+        return Set(windows.filter { bar in
+            windows.contains { window in
+                guard window.app == bar.app, window.frame.minX == bar.frame.minX, window.frame.width == bar.frame.width,
+                      window.frame.height > bar.frame.height, window.frame.maxY <= bar.frame.maxY else { return false }
+                let desktops = fullScreen ?? desktops(connection).fullScreen
+                fullScreen = desktops
+                return !desktops.intersection(spaces(of: bar.id, connection)).isDisjoint(with: spaces(of: window.id, connection))
+            }
+        }.map(\.id))
+    }
+
     private static func screen(for frame: NSRect) -> NSScreen? {
         func overlap(_ screen: NSScreen) -> CGFloat {
             let shared = screen.frame.intersection(frame)
@@ -209,7 +216,7 @@ enum WindowList {
 
     /// The window server's flags for each window, and the windows that are attached to another.
     /// This call answers without any permission.
-    private static func serverFacts(_ connection: Int32, _ ids: [CGWindowID]) -> (tags: [CGWindowID: UInt64], attached: Set<CGWindowID>) {
+    static func serverFacts(_ connection: Int32, _ ids: [CGWindowID]) -> (tags: [CGWindowID: UInt64], attached: Set<CGWindowID>) {
         guard let queryWindows, let copyQueryResult, let advance, let iteratorWindow, let iteratorTags,
               let query = queryWindows(connection, ids as CFArray, Int32(ids.count))?.takeRetainedValue(),
               let iterator = copyQueryResult(query)?.takeRetainedValue() else { return ([:], []) }

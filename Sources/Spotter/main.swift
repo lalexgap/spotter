@@ -132,8 +132,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for each in [find, switching] { each.hotKey.unregister() }
         back.unregister()
         let previous = command.shortcut
-        // Only the one for stepping can be turned off. The one for finding is what setup teaches.
-        let answer = ShortcutPrompt.run(current: previous, canTurnOff: command === switching)
+        // Only the one for stepping can be turned off. Setup always teaches the one for finding.
+        let answer = ShortcutPrompt.run(for: command.title, current: previous, canTurnOff: command === switching)
         // The others first, so choosing one of theirs counts as taken.
         for other in [find, switching] where other !== command { use(other.shortcut, for: other) }
         guard let chosen = answer else {
@@ -159,8 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let shortcut { registered = command.hotKey.register(shortcut) } else { command.hotKey.unregister() }
         command.item.title = command.title + (shortcut.map { " (\($0.label)\(registered ? "" : " is taken"))" } ?? "")
         if command === find, let shortcut { setup.shortcut = (shortcut.label, !registered) }
-        // Setup teaches the one for stepping only while pressing it works.
-        if command === switching { setup.stepShortcut = registered ? shortcut?.label : nil }
+        if command === switching { setup.stepShortcut = shortcut.map { ($0.label, !registered) } }
 
         let (finding, stepping) = command === find ? (shortcut, switching.shortcut) : (find.shortcut, shortcut)
         guard let stepping else { return registered }

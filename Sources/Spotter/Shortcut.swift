@@ -83,9 +83,9 @@ final class HotKey {
 
 /// Asks for a new shortcut. The answer is nil if the user cancels, and holds nil if they want no shortcut.
 enum ShortcutPrompt {
-    static func run(current: Shortcut?, canTurnOff: Bool) -> Shortcut?? {
+    static func run(for command: String, current: Shortcut?, canTurnOff: Bool) -> Shortcut?? {
         let alert = NSAlert()
-        alert.messageText = "Press a new shortcut"
+        alert.messageText = "Press a new shortcut for \(command)"
         alert.informativeText = "Include Control, Option or Command. If nothing happens when you press it, another app is using it."
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Cancel")

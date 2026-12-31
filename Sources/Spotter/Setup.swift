@@ -13,6 +13,7 @@ final class Setup: NSObject, NSWindowDelegate {
         var shortcut: String
         var shortcutIsTaken: Bool
         var stepShortcut: String?
+        var stepShortcutIsTaken = false
         var tried: Bool
     }
 
@@ -32,8 +33,8 @@ final class Setup: NSObject, NSWindowDelegate {
     private var askedAboutPicker = false
 
     var shortcut = (label: Shortcut.find.label, isTaken: false) { didSet { refresh() } }
-    /// The shortcut for stepping through windows, while it is on and no other app has it.
-    var stepShortcut: String? { didSet { refresh() } }
+    /// The shortcut for stepping through windows, unless it is turned off.
+    var stepShortcut: (label: String, isTaken: Bool)? { didSet { refresh() } }
 
     /// True once the user closes setup. Until then it opens by itself at launch,
     /// which is how it comes back when macOS quits and reopens the app in the middle of it.
@@ -93,7 +94,8 @@ final class Setup: NSObject, NSWindowDelegate {
 
     private func refresh(evenIfHidden: Bool = false) {
         guard panel.isVisible || evenIfHidden else { return }
-        var state = State(shortcut: shortcut.label, shortcutIsTaken: shortcut.isTaken, stepShortcut: stepShortcut, tried: tried)
+        var state = State(shortcut: shortcut.label, shortcutIsTaken: shortcut.isTaken, stepShortcut: stepShortcut?.label,
+                          stepShortcutIsTaken: stepShortcut?.isTaken ?? false, tried: tried)
         let missing = [state.access ? nil : Permission.access, state.snapshot ? nil : .snapshot].compactMap { $0 }
         state.active = missing.first { $0 == chosen } ?? missing.first
         if state.snapshot && !askedAboutPicker {
@@ -137,8 +139,7 @@ final class Setup: NSObject, NSWindowDelegate {
             row(done: state.tried && !state.shortcutIsTaken, title: "Shortcut",
                 detail: state.shortcutIsTaken
                     ? "Another app is using **\(state.shortcut)**. Choose a different shortcut."
-                    : (state.stepShortcut.map { "Hold **\($0)** to step through windows, or press **\(state.shortcut)** to find one by typing." }
-                        ?? "Press **\(state.shortcut)** anywhere to find a window.") + (state.tried ? "" : " Try it now."),
+                    : Self.shortcutHelp(state),
                 button: change),
             footer,
         ])
@@ -174,6 +175,16 @@ final class Setup: NSObject, NSWindowDelegate {
         "If macOS offers **Quit & Reopen**, choose it. Setup comes back by itself.",
         "If macOS then asks about its window picker, click **Allow**.",
     ]
+
+    /// Teaches the stepping shortcut only while pressing it works.
+    private static func shortcutHelp(_ state: State) -> String {
+        let tryIt = state.tried ? "" : " Try it now."
+        guard let step = state.stepShortcut else { return "Press **\(state.shortcut)** anywhere to find a window." + tryIt }
+        if state.stepShortcutIsTaken {
+            return "Press **\(state.shortcut)** anywhere to find a window.\(tryIt) **\(step)**, for stepping through windows, is taken by another app."
+        }
+        return "Hold **\(step)** to step through windows, or press **\(state.shortcut)** to find one by typing." + tryIt
+    }
 
     private func row(done: Bool, title: String, detail: String, button: NSButton?, steps: [String] = [], note: String? = nil) -> NSView {
         let width = Self.width - 2 * Self.margin - Self.indent

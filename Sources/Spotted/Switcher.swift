@@ -116,6 +116,7 @@ final class Switcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     /// and shows where to type from the start.
     func step(_ by: Int, holding modifiers: NSEvent.ModifierFlags = []) {
         guard !isOpen else { return move(by) }
+        let pressed = DispatchTime.now()
         WindowAccess.stopRetrying()
         noteOrder()
         let found = WindowList.current()
@@ -145,9 +146,10 @@ final class Switcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         }
         RunLoop.main.add(release, forMode: .common)
         self.release = release
-        // A quick tap goes straight to the previous window, so nothing flashes up.
+        // A quick tap goes straight to the previous window, so nothing flashes up. The wait runs from the
+        // key press, so reading the windows uses it up instead of adding to it.
         let reveal = DispatchWorkItem { [weak self] in self?.show() }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: reveal)
+        DispatchQueue.main.asyncAfter(deadline: pressed + 0.1, execute: reveal)
         self.reveal = reveal
     }
 
@@ -192,7 +194,10 @@ final class Switcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
     private func show() {
         guard isOpen, !panel.isVisible else { return }
-        panel.makeKeyAndOrderFront(nil)
+        // The panel is on screen before the slower steps: taking the keyboard, and dimming every monitor.
+        panel.orderFrontRegardless()
+        CATransaction.flush()
+        panel.makeKey()
         panel.makeFirstResponder(held.isEmpty ? field : grid)
         light()
         grid.announceSelection()

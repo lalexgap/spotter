@@ -295,7 +295,7 @@ final class Switcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         let windows = windows.filter { taken.insert($0.id).inserted }
         let width = grid.pictureWidth * (screen?.backingScaleFactor ?? 2)
         pictureTask = Task { @MainActor [weak self] in
-            guard let content = await Snapshot.content() else { return }
+            guard let content = await Snapshot.content(), !Task.isCancelled else { return }
             // Four at a time. One by one, the last cells of a full grid waited on every picture before theirs,
             // and more than four at once was no faster.
             await withTaskGroup(of: (CGWindowID, CGImage?).self) { group in

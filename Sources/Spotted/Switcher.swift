@@ -551,11 +551,26 @@ private final class GridView: NSView {
             let window = windows[index]
             let frame = frame(of: index)
             if index == selected {
+                // Lit, like the window itself on the screen: brighter than the panel, with light spilling around it.
+                // The light alone is too faint to find at a glance, on a pale panel most of all, so a rim marks it too.
                 let highlight = NSBezierPath(roundedRect: frame.insetBy(dx: 2, dy: 2), xRadius: 12, yRadius: 12)
-                NSColor.labelColor.withAlphaComponent(0.1).setFill()
+                let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                NSGraphicsContext.saveGraphicsState()
+                let around = NSBezierPath(rect: bounds)
+                around.append(highlight)
+                around.windingRule = .evenOdd
+                around.addClip()
+                let glow = NSShadow()
+                glow.shadowColor = NSColor.white.withAlphaComponent(isDark ? 0.55 : 0.95)
+                glow.shadowBlurRadius = 14
+                glow.set()
+                NSColor.white.setFill()
                 highlight.fill()
-                highlight.lineWidth = 3
-                NSColor.systemYellow.setStroke()
+                NSGraphicsContext.restoreGraphicsState()
+                NSColor.white.withAlphaComponent(isDark ? 0.12 : 0.85).setFill()
+                highlight.fill()
+                highlight.lineWidth = 2
+                NSColor.labelColor.withAlphaComponent(0.5).setStroke()
                 highlight.stroke()
             }
             let content = frame.insetBy(dx: Self.inset, dy: Self.inset)

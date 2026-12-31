@@ -4,7 +4,7 @@ import AppKit
 final class Beacon {
     private var overlays: [NSWindow] = []
 
-    func show(_ matches: [(number: Int, window: FoundWindow)], selected: FoundWindow?, snapshot: CGImage?) {
+    func show(_ matches: [FoundWindow], selected: FoundWindow?, snapshot: CGImage?) {
         let screens = NSScreen.screens
         if overlays.map(\.frame) != screens.map(\.frame) {
             hide()
@@ -13,7 +13,7 @@ final class Beacon {
         for overlay in overlays {
             let view = overlay.contentView as! BeaconView
             view.matches = matches.filter {
-                $0.window.place == .visible || (snapshot != nil && $0.window.id == selected?.id)
+                $0.place == .visible || (snapshot != nil && $0.id == selected?.id)
             }
             view.selectedID = selected?.id
             view.snapshot = snapshot
@@ -43,7 +43,7 @@ final class Beacon {
 }
 
 private final class BeaconView: NSView {
-    var matches: [(number: Int, window: FoundWindow)] = []
+    var matches: [FoundWindow] = []
     var selectedID: CGWindowID?
     /// A picture of the selected window, drawn over whatever covers it.
     var snapshot: CGImage?
@@ -54,13 +54,13 @@ private final class BeaconView: NSView {
         bounds.fill()
 
         // The selected window is drawn last so its outline and label stay on top.
-        let ordered = matches.filter { $0.window.id != selectedID } + matches.filter { $0.window.id == selectedID }
+        let ordered = matches.filter { $0.id != selectedID } + matches.filter { $0.id == selectedID }
         NSGraphicsContext.current?.compositingOperation = .clear
-        for (_, found) in ordered where found.coveredBy == nil {
+        for found in ordered where found.coveredBy == nil {
             NSBezierPath(roundedRect: found.frame.offsetBy(dx: -origin.x, dy: -origin.y), xRadius: 12, yRadius: 12).fill()
         }
         NSGraphicsContext.current?.compositingOperation = .sourceOver
-        for (_, found) in ordered {
+        for found in ordered {
             let isSelected = found.id == selectedID
             let rect = found.frame.offsetBy(dx: -origin.x, dy: -origin.y)
             let outline = NSBezierPath(roundedRect: rect.insetBy(dx: -2, dy: -2), xRadius: 13, yRadius: 13)
@@ -79,28 +79,25 @@ private final class BeaconView: NSView {
             NSColor.systemYellow.withAlphaComponent(isSelected ? 1 : 0.6).setStroke()
             outline.stroke()
         }
-        for (number, found) in ordered {
-            let isSelected = found.id == selectedID
-            if snapshot != nil, !isSelected, let selected = ordered.last?.window, selected.frame.intersects(found.frame) { continue }
-            let rect = found.frame.offsetBy(dx: -origin.x, dy: -origin.y)
-            drawLabel(for: found, number: number, isSelected: isSelected, in: rect.intersection(bounds))
+        // The grid names the other windows found, and their labels would pile up where windows overlap.
+        if let selected = ordered.last, selected.id == selectedID {
+            drawLabel(for: selected, in: selected.frame.offsetBy(dx: -origin.x, dy: -origin.y).intersection(bounds))
         }
     }
 
-    private func drawLabel(for found: FoundWindow, number: Int, isSelected: Bool, in rect: NSRect) {
+    private func drawLabel(for found: FoundWindow, in rect: NSRect) {
         guard !rect.isEmpty else { return }
-        var text = "\(number)  \(found.title ?? found.appName)"
-        if let cover = found.coveredBy, !(isSelected && snapshot != nil) { text += "  ·  behind \(cover)" }
+        var text = found.title ?? found.appName
+        if let cover = found.coveredBy, snapshot == nil { text += "  ·  behind \(cover)" }
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
         let label = NSAttributedString(string: text, attributes: [
-            .font: NSFont.systemFont(ofSize: isSelected ? 20 : 15, weight: .semibold),
-            .foregroundColor: NSColor.black, .paragraphStyle: paragraph,
+            .font: NSFont.systemFont(ofSize: 20, weight: .semibold), .foregroundColor: NSColor.black, .paragraphStyle: paragraph,
         ])
         let size = label.size()
         let width = min(ceil(size.width) + 28, max(rect.width - 24, 60))
         let pill = NSRect(x: rect.minX + 12, y: rect.maxY - size.height - 26, width: width, height: size.height + 14)
-        NSColor.systemYellow.withAlphaComponent(isSelected ? 1 : 0.85).setFill()
+        NSColor.systemYellow.setFill()
         NSBezierPath(roundedRect: pill, xRadius: pill.height / 2, yRadius: pill.height / 2).fill()
         label.draw(in: pill.insetBy(dx: 14, dy: 7))
     }

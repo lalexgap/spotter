@@ -61,8 +61,8 @@ final class Setup: NSObject, NSWindowDelegate {
         panel.orderFrontRegardless()
     }
 
-    /// Opening the finder by any route completes the last step.
-    func finderOpened() {
+    /// Opening the switcher to find a window, by any route, completes the last step.
+    func shortcutTried() {
         tried = true
         refresh()
     }
@@ -94,7 +94,7 @@ final class Setup: NSObject, NSWindowDelegate {
         let missing = [state.access ? nil : Permission.access, state.snapshot ? nil : .snapshot].compactMap { $0 }
         state.active = missing.first { $0 == chosen } ?? missing.first
         if state.snapshot && !askedAboutPicker {
-            // The first picture can make macOS ask once more. Better during setup than in the finder, which it closes.
+            // The first picture can make macOS ask once more. Better during setup than in the switcher, which it closes.
             askedAboutPicker = true
             if let window = WindowList.current().first(where: { $0.place == .visible }) {
                 Task { _ = await Snapshot.take(window) }

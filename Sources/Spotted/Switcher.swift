@@ -167,7 +167,11 @@ final class Switcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         guard let screen else { return }
         windows = all
         let area = screen.visibleFrame
-        let size = grid.fit(windows, typedInField: held.isEmpty, within: NSSize(width: area.width * 0.9, height: area.height * 0.85))
+        // A search adds a cell for each tab it finds, so someone who opened this to search gets room
+        // for more than a few browser windows themselves. With a key held, stepping matters more than the empty room.
+        let room = held.isEmpty ? max(all.count, min(8, all.count + all.map(\.tabs.count).reduce(0, +))) : all.count
+        let size = grid.fit(windows, roomFor: room, typedInField: held.isEmpty,
+                            within: NSSize(width: area.width * 0.9, height: area.height * 0.85))
         panel.setFrame(NSRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2, width: size.width, height: size.height),
                        display: true)
         grid.frame = background.bounds
@@ -393,21 +397,22 @@ private final class GridView: NSView {
     /// The windows on the rows that show.
     private var showing: Range<Int> { min(firstRow * columns, windows.count)..<min((firstRow + rows) * columns, windows.count) }
 
-    /// Lays out every window, smaller when there are many, and returns the size the grid needs for them.
-    /// When even the smallest layout has no room for them all, the rest scroll into view.
-    func fit(_ windows: [FoundWindow], typedInField: Bool, within space: NSSize) -> NSSize {
+    /// Lays out every window with room for `cells` of them, smaller when there are many, and returns the size
+    /// the grid needs. When even the smallest layout has no room for them all, the rest scroll into view.
+    func fit(_ windows: [FoundWindow], roomFor cells: Int, typedInField: Bool, within space: NSSize) -> NSSize {
         self.typedInField = typedInField
         self.windows = windows
         query = ""
-        var width: CGFloat = 240, fitting = 1
+        var width: CGFloat = 240, fitting = 1, needed = 1
         repeat {
             cell.width = width
             cell.height = pictureHeight + Self.textHeight + 2 * Self.inset
-            columns = max(1, min(windows.count, Int((space.width - 2 * Self.edge) / cell.width)))
+            columns = max(1, min(cells, Int((space.width - 2 * Self.edge) / cell.width)))
+            needed = (cells + columns - 1) / columns
             fitting = max(1, Int((space.height - 2 * Self.edge - Self.queryHeight - Self.footHeight) / cell.height))
             width -= 20
-        } while allRows > fitting && width >= 120
-        rows = min(allRows, fitting)
+        } while needed > fitting && width >= 120
+        rows = min(needed, fitting)
         firstRow = 0
         scrolled = 0
         needsDisplay = true
@@ -486,7 +491,7 @@ private final class GridView: NSView {
         let step = Int(scrolled / cell.height)
         guard step != 0 else { return }
         scrolled -= CGFloat(step) * cell.height
-        firstRow = min(max(firstRow + step, 0), allRows - rows)
+        firstRow = min(max(firstRow + step, 0), max(allRows - rows, 0))
     }
 
     override func draw(_ dirtyRect: NSRect) {

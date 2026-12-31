@@ -1,6 +1,6 @@
 # Spotter
 
-Find any window on any screen.
+A free Mac app that lights up the window you lost.
 
 ![The switcher on a laptop, and the selected window lit up on a second monitor](docs/spotter.jpg)
 
@@ -13,7 +13,7 @@ It also steps through windows the way Command-Tab steps through apps, including 
 Spotter is built on your own Mac from this repository. Run this in Terminal:
 
 ```sh
-git clone https://github.com/lalexgap/whered-it-go && cd whered-it-go && ./install.sh
+git clone https://github.com/lalexgap/spotter && cd spotter && ./install.sh
 ```
 
 The script builds the app, puts it in Applications and opens it. Setup then walks you through the two permissions. Look for the viewfinder in the menu bar.
@@ -24,10 +24,10 @@ You need macOS 14 or later and Xcode's Command Line Tools. If the tools are miss
 
 | Press | To |
 | --- | --- |
-| Control-Option-W | Open the switcher and type to find a window or a browser tab |
 | Option-Tab, held | Step through windows, most recently used first. Let go to switch |
 | Option-Tab, tapped | Go straight back to the window you used last, even on another desktop |
 | Option-Shift-Tab | Step backward |
+| Control-Option-W | Open the switcher and type to find a window or a browser tab |
 | Arrow keys | Move around the grid |
 | Return, or a click | Switch to the selected window or tab |
 | Escape | Close without switching |
@@ -68,7 +68,7 @@ Then delete Spotter from Applications, and the folder you cloned.
 
 ## Limits
 
-- It is built and tested on macOS 27.3 on Apple silicon. Earlier versions back to macOS 14 and Intel Macs should work but are untried.
+- It is built and tested on macOS 27.3 on Apple silicon, and its main features were checked on macOS 26.7 and 15.8. macOS 14 and Intel Macs should work but are untried.
 - It uses undocumented macOS calls to recognize, picture and switch to minimized windows and windows on other desktops. A macOS update could break it, and it can't ship on the Mac App Store.
 - Windows of apps that live only in the menu bar, and very small windows, are not listed.
 - Windows merged into native macOS tabs, as in Finder or Terminal, are found only by the tab that is showing.
@@ -78,3 +78,7 @@ Then delete Spotter from Applications, and the folder you cloned.
 ## Build from source
 
 `./build.sh` makes `build/Spotter.app` without installing it. It is a Swift package with no dependencies and no Xcode project. The icon is drawn by `make-icon.swift`; run `swift make-icon.swift` to rewrite `AppIcon.icns` after changing it.
+
+## License
+
+MIT. See [LICENSE](LICENSE). Credit for code that came from elsewhere is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

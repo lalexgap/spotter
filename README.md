@@ -13,7 +13,7 @@ It also steps through windows the way Command-Tab steps through apps, including 
 Spotter is built on your own Mac from this repository. Run this in Terminal:
 
 ```sh
-git clone https://github.com/lalexgap/whered-it-go && cd whered-it-go && ./install.sh
+git clone https://github.com/lalexgap/spotter && cd spotter && ./install.sh
 ```
 
 The script builds the app, puts it in Applications and opens it. Setup then walks you through the two permissions. Look for the viewfinder in the menu bar.

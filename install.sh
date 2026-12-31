@@ -14,9 +14,11 @@ fi
 # Copied in beside the installed app first, so a copy that fails leaves that one alone.
 rm -rf "$APP.new"
 cp -R build/Spotter.app "$APP.new"
-pkill -x Spotter || true
-for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -x Spotter >/dev/null || break; sleep 0.3; done
-pkill -9 -x Spotter || true
+# Found by where it runs from, not by name, so that the other Spotter is left running.
+RUNNING="^($APP|$PWD/build/Spotter.app)/"
+pkill -f "$RUNNING" || true
+for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -f "$RUNNING" >/dev/null || break; sleep 0.3; done
+pkill -9 -f "$RUNNING" || true
 rm -rf "$APP"
 mv "$APP.new" "$APP"
 # The app was called Spotted before it was released. This takes its place and keeps its shortcuts.

@@ -11,11 +11,15 @@ final class Switcher: NSObject, NSWindowDelegate {
     /// Every window, most recently used first.
     private var all: [FoundWindow] = []
     private var query = ""
-    private var screen = NSScreen.screens[0]
+    private var screen: NSScreen?
     private var isOpen = false
+    /// The keys whose letting go switches, which typing must not mistake for a shortcut of its own.
+    private var held: NSEvent.ModifierFlags = []
     private var release: Timer?
     private var reveal: DispatchWorkItem?
     private var pictures: [CGWindowID: CGImage] = [:]
+    /// The windows whose picture was taken since the switcher opened.
+    private var fresh: Set<CGWindowID> = []
     private var pictureTask: Task<Void, Never>?
     /// Window IDs, most recently in front first. macOS only tells the order of the windows that are showing,
     /// so this remembers when the others were last in front.
@@ -70,14 +74,15 @@ final class Switcher: NSObject, NSWindowDelegate {
         all = found.enumerated()
             .sorted { (rank[$0.element.id] ?? .max, $0.offset) < (rank[$1.element.id] ?? .max, $1.offset) }
             .map(\.element)
-        guard !all.isEmpty else { return }
+        guard !all.isEmpty, let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
+            ?? NSScreen.screens.first else { return }
         isOpen = true
         query = ""
-        screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.screens[0]
+        held = modifiers
+        fresh = []
+        self.screen = screen
         layOut()
-        // The first window is the one in use, unless the app in front has no window showing.
-        let isInUse = windows[0].place == .visible && windows[0].app == NSWorkspace.shared.frontmostApplication
-        grid.selected = by < 0 ? windows.count - 1 : isInUse && windows.count > 1 ? 1 : 0
+        grid.selected = by < 0 ? windows.count - 1 : previous
         takePictures()
 
         guard !modifiers.isEmpty else { return show() }
@@ -93,7 +98,15 @@ final class Switcher: NSObject, NSWindowDelegate {
         self.reveal = reveal
     }
 
+    /// Where the window used before this one is in the full grid.
+    private var previous: Int {
+        // The first window is the one in use, unless the app in front has no window showing.
+        let isInUse = windows[0].place == .visible && windows[0].app == NSWorkspace.shared.frontmostApplication
+        return isInUse && windows.count > 1 ? 1 : 0
+    }
+
     private func layOut() {
+        guard let screen else { return }
         windows = query.isEmpty ? all : WindowList.search(query, in: all)
         let area = screen.visibleFrame
         let size = grid.fit(&windows, searchingFor: query.isEmpty ? nil : query,
@@ -110,9 +123,8 @@ final class Switcher: NSObject, NSWindowDelegate {
         release?.invalidate()
         release = nil
         layOut()
-        grid.selected = 0
-        pictureTask?.cancel()
-        takePictures(onlyMissing: true)
+        grid.selected = query.isEmpty ? previous : 0
+        takePictures()
     }
 
     private func show() {
@@ -155,25 +167,28 @@ final class Switcher: NSObject, NSWindowDelegate {
         default:
             // Option is often still held, so the key is read as if it weren't. Arrow and function keys come as
             // characters too, from a range set aside for them.
-            guard event.modifierFlags.isDisjoint(with: [.command, .control]),
+            guard event.modifierFlags.intersection([.command, .control]).subtracting(held).isEmpty,
                   let typed = event.charactersIgnoringModifiers, typed.count == 1, let character = typed.unicodeScalars.first,
                   !CharacterSet.controlCharacters.contains(character), !(0xF700...0xF8FF).contains(character.value) else { return }
             search(query + typed)
         }
     }
 
-    /// Shows the pictures from last time at once, then replaces each with a fresh one.
-    /// While searching, only windows that have no picture yet get one.
-    private func takePictures(onlyMissing: Bool = false) {
+    /// Shows the pictures from last time at once, then replaces each with a fresh one, starting over
+    /// with the windows now in the grid. A window with several tabs in the grid is taken once.
+    private func takePictures() {
+        pictureTask?.cancel()
         pictures = pictures.filter { picture in all.contains { $0.id == picture.key } }
         grid.pictures = pictures
-        let windows = windows.filter { !onlyMissing || pictures[$0.id] == nil }
-        let width = grid.pictureWidth * screen.backingScaleFactor
+        var taken = fresh
+        let windows = windows.filter { taken.insert($0.id).inserted }
+        let width = grid.pictureWidth * (screen?.backingScaleFactor ?? 2)
         pictureTask = Task { @MainActor [weak self] in
             guard let content = await Snapshot.content() else { return }
             for window in windows {
                 let image = await Snapshot.take(window, from: content, width: width)
                 guard !Task.isCancelled, let self else { return }
+                self.fresh.insert(window.id)
                 self.pictures[window.id] = image
                 self.grid.pictures = self.pictures
             }

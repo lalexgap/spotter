@@ -40,7 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let atLogin = NSMenuItem(title: "Open at Login", action: #selector(toggleAtLogin), keyEquivalent: "")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        statusItem.button?.image = NSImage(systemSymbolName: "dot.viewfinder", accessibilityDescription: "Spotted")
+        statusItem.button?.image = NSImage(systemSymbolName: "dot.viewfinder", accessibilityDescription: "Spotter")
         let menu = NSMenu()
         find.item.action = #selector(findWindow)
         switching.item.action = #selector(switchWindows)
@@ -59,7 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(atLogin)
         menu.addItem(withTitle: "Set Up…", action: #selector(showSetup), keyEquivalent: "").target = self
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit Spotted", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: "Quit Spotter", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.delegate = self
         statusItem.menu = menu
 

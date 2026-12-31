@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>com.lalexgap.spotted</string>
-<key>CFBundleName</key><string>Spotted</string>
-<key>CFBundleExecutable</key><string>Spotted</string>
+<key>CFBundleIdentifier</key><string>com.lalexgap.spotter</string>
+<key>CFBundleName</key><string>Spotter</string>
+<key>CFBundleExecutable</key><string>Spotter</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>0.1</string>

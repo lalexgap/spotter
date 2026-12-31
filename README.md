@@ -1,4 +1,4 @@
-# Spotted
+# Spotter
 
 A Mac menu bar app that finds a lost window. Press Control-Option-W for a picture of every open window, most recently used first, and type an app's name, a window's title or a browser tab's title to narrow them down. The selected window lights up on whichever monitor it is on, and Return brings it forward.
 
@@ -18,9 +18,9 @@ To have it running whenever you use your Mac, choose Open at Login from the same
 
 Two permissions make it better. Setup opens on first launch and walks through turning each one on, and Set Up in the menu bar icon reopens it:
 
-- Accessibility, which macOS 27.3 calls System & App Protection Override, adds title search and jumps to one exact window. Without it, the app searches by app name and brings the whole app forward. It also finds browser tabs by title in Chrome, Firefox and Safari, and Return switches to the tab. Firefox only describes its tabs to assistive apps, so Spotted asks it to turn that support on.
+- Accessibility, which macOS 27.3 calls System & App Protection Override, adds title search and jumps to one exact window. Without it, the app searches by app name and brings the whole app forward. It also finds browser tabs by title in Chrome, Firefox and Safari, and Return switches to the tab. Firefox only describes its tabs to assistive apps, so Spotter asks it to turn that support on.
 - Screen Recording gives the switcher a picture of each window in place of its app's icon, and shows the selected window on top of everything while you choose, without moving it. It also makes titles on desktops you haven't visited searchable.
 
-To build it without installing, run `./build.sh`, which makes `build/Spotted.app`. The icon is drawn by `make-icon.swift`; run `swift make-icon.swift` to rewrite `AppIcon.icns` after changing it.
+To build it without installing, run `./build.sh`, which makes `build/Spotter.app`. The icon is drawn by `make-icon.swift`; run `swift make-icon.swift` to rewrite `AppIcon.icns` after changing it.
 
 The app uses undocumented macOS calls to recognize, picture and switch to minimized windows and windows on other desktops, so it can't ship on the Mac App Store.

@@ -17,7 +17,7 @@ final class Beacon {
             }
             view.selectedID = selected?.id
             view.snapshot = snapshot
-            view.needsDisplay = true
+            view.update()
             overlay.orderFrontRegardless()
         }
     }
@@ -42,95 +42,163 @@ final class Beacon {
     }
 }
 
+/// Built from layers, not drawn: blurring the light for a large window on a large monitor took the
+/// processor over 100 ms each time the selection moved, and layers leave it to the window server.
 private final class BeaconView: NSView {
     var matches: [FoundWindow] = []
     var selectedID: CGWindowID?
-    /// A picture of the selected window, drawn over whatever covers it.
+    /// A picture of the selected window, shown over whatever covers it.
     var snapshot: CGImage?
+    private let label = LabelView()
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let origin = window?.frame.origin else { return }
-        NSColor.black.withAlphaComponent(0.55).setFill()
-        bounds.fill()
-
-        // The selected window is drawn last so its light and label stay on top.
-        let ordered = matches.filter { $0.id != selectedID } + matches.filter { $0.id == selectedID }
-        func path(of found: FoundWindow) -> NSBezierPath {
-            NSBezierPath(roundedRect: found.frame.offsetBy(dx: -origin.x, dy: -origin.y), xRadius: 12, yRadius: 12)
-        }
-        // The others found stay a little dimmed, so the selected window is the brightest thing on the
-        // screen even when it lies over one of them and its white light would not show on a white page.
-        for found in ordered where found.coveredBy == nil {
-            NSGraphicsContext.current?.compositingOperation = .clear
-            path(of: found).fill()
-            NSGraphicsContext.current?.compositingOperation = .sourceOver
-            guard found.id != selectedID else { continue }
-            NSColor.black.withAlphaComponent(0.25).setFill()
-            path(of: found).fill()
-        }
-        for found in ordered {
-            let isSelected = found.id == selectedID
-            let rect = found.frame.offsetBy(dx: -origin.x, dy: -origin.y)
-            // A window on another monitor lights that one only, or the light would say it is here.
-            guard rect.intersects(bounds) else { continue }
-            let shape = path(of: found)
-            let outline = NSBezierPath(roundedRect: rect.insetBy(dx: -1, dy: -1), xRadius: 13, yRadius: 13)
-            outline.lineWidth = 2
-
-            // Light spills from behind the window onto the dimmed screen: a shadow, in white, of a shape
-            // that is itself clipped away. The selected window is lit brightly, the others found faintly.
-            // It stays off the other windows that show through, or it would white out their edges. The
-            // selected window, when it shows on top, still lights one it overlaps, or it would have no
-            // light at all there.
-            let onTop = isSelected && (found.coveredBy == nil || snapshot != nil)
-            NSGraphicsContext.saveGraphicsState()
-            for other in ordered where other.id == found.id
-                || (other.coveredBy == nil && !(onTop && other.frame.intersects(found.frame))) {
-                let around = NSBezierPath(rect: bounds)
-                around.append(path(of: other))
-                around.windingRule = .evenOdd
-                around.addClip()
-            }
-            let glow = NSShadow()
-            glow.shadowColor = NSColor.white.withAlphaComponent(isSelected ? 0.85 : 0.5)
-            glow.shadowBlurRadius = isSelected ? 50 : 18
-            glow.set()
-            NSColor.white.setFill()
-            for _ in 0..<(isSelected ? 2 : 1) { shape.fill() }
-            NSGraphicsContext.restoreGraphicsState()
-
-            if isSelected, let snapshot {
-                NSGraphicsContext.saveGraphicsState()
-                shape.addClip()
-                NSImage(cgImage: snapshot, size: rect.size).draw(in: rect)
-                NSGraphicsContext.restoreGraphicsState()
-            } else if found.coveredBy != nil {
-                // Something else is showing here, so mark the spot instead of lighting it up.
-                NSColor.white.withAlphaComponent(isSelected ? 0.22 : 0.08).setFill()
-                shape.fill()
-                outline.setLineDash([14, 8], count: 2, phase: 0)
-            }
-            NSColor.white.withAlphaComponent(isSelected ? 0.85 : 0.5).setStroke()
-            outline.stroke()
-        }
-        // The grid names the other windows found, and their labels would pile up where windows overlap.
-        if let selected = ordered.last, selected.id == selectedID {
-            drawLabel(for: selected, in: selected.frame.offsetBy(dx: -origin.x, dy: -origin.y).intersection(bounds))
-        }
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        addSubview(label)
     }
 
-    private func drawLabel(for found: FoundWindow, in rect: NSRect) {
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// Rebuilds the layers for the windows found.
+    func update() {
+        guard let layer, let origin = window?.frame.origin else { return }
+        let scale = window?.backingScaleFactor ?? 2
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        layer.sublayers?.filter { $0 !== label.layer }.forEach { $0.removeFromSuperlayer() }
+
+        func rect(of found: FoundWindow) -> CGRect { found.frame.offsetBy(dx: -origin.x, dy: -origin.y) }
+        func rounded(_ rect: CGRect, _ radius: CGFloat) -> CGPath {
+            let radius = min(radius, rect.width / 2, rect.height / 2)
+            return CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        }
+        func shape(of found: FoundWindow) -> CGPath { rounded(rect(of: found), 12) }
+        func add(_ sublayer: CALayer, to parent: CALayer? = nil) {
+            sublayer.contentsScale = scale
+            (parent ?? layer).insertSublayer(sublayer, below: parent == nil ? label.layer : nil)
+        }
+        func filled(_ path: CGPath, _ color: NSColor) -> CAShapeLayer {
+            let filled = CAShapeLayer()
+            filled.path = path
+            filled.fillColor = color.cgColor
+            return filled
+        }
+        /// A layer that shows its sublayers everywhere but inside `hole`.
+        func group(outside hole: CGPath) -> CALayer {
+            let group = CALayer()
+            group.frame = bounds
+            group.mask = filled(CGPath(rect: bounds, transform: nil).subtracting(hole), .black)
+            group.mask?.contentsScale = scale
+            add(group)
+            return group
+        }
+        func union(_ windows: [FoundWindow]) -> CGPath {
+            windows.reduce(CGMutablePath() as CGPath) { $0.union(shape(of: $1)) }
+        }
+
+        let selected = matches.first { $0.id == selectedID }
+        let others = matches.filter { $0.id != selectedID }
+        let showing = matches.filter { $0.coveredBy == nil }
+        let showingThrough = union(showing)
+
+        // The windows that show through are left clear. The others found stay a little dimmed, so the
+        // selected window is the brightest thing on the screen even when it lies over one of them and its
+        // white light would not show on a white page.
+        add(filled(CGPath(rect: bounds, transform: nil).subtracting(showingThrough), NSColor.black.withAlphaComponent(0.55)))
+        var dimmed = union(others.filter { $0.coveredBy == nil })
+        if let selected, selected.coveredBy == nil { dimmed = dimmed.subtracting(shape(of: selected)) }
+        add(filled(dimmed, NSColor.black.withAlphaComponent(0.25)))
+
+        // Light spills from behind each window onto the dimmed screen: the shadow, in white, of a shape
+        // that is itself masked away. The selected window is lit brightly, the others found faintly.
+        // It stays off the other windows that show through, or it would white out their edges.
+        func light(_ found: FoundWindow, in group: CALayer) {
+            let isSelected = found.id == selectedID
+            for _ in 0..<(isSelected ? 2 : 1) {
+                let glow = CALayer()
+                glow.frame = bounds
+                glow.shadowPath = shape(of: found)
+                glow.shadowColor = NSColor.white.cgColor
+                glow.shadowOpacity = isSelected ? 0.85 : 0.5
+                glow.shadowRadius = isSelected ? 25 : 9
+                glow.shadowOffset = .zero
+                add(glow, to: group)
+            }
+        }
+        func mark(_ found: FoundWindow) {
+            let isSelected = found.id == selectedID
+            let outline = CAShapeLayer()
+            outline.path = rounded(rect(of: found).insetBy(dx: -1, dy: -1), 13)
+            outline.fillColor = nil
+            outline.strokeColor = NSColor.white.withAlphaComponent(isSelected ? 0.85 : 0.5).cgColor
+            outline.lineWidth = 2
+            if isSelected, let snapshot {
+                let picture = CALayer()
+                picture.frame = rect(of: found)
+                picture.contents = snapshot
+                picture.cornerRadius = 12
+                picture.masksToBounds = true
+                add(picture)
+            } else if found.coveredBy != nil {
+                // Something else is showing here, so mark the spot instead of lighting it up.
+                add(filled(shape(of: found), NSColor.white.withAlphaComponent(isSelected ? 0.22 : 0.08)))
+                outline.lineDashPattern = [14, 8]
+            }
+            add(outline)
+        }
+        // A window on another monitor lights that one only, or the light would say it is here.
+        let here = others.filter { rect(of: $0).intersects(bounds) }
+        let lit = group(outside: showingThrough)
+        for found in here where found.coveredBy == nil { light(found, in: lit) }
+        for found in here where found.coveredBy != nil { light(found, in: group(outside: showingThrough.union(shape(of: found)))) }
+        here.forEach(mark)
+
+        // The selected window comes last so its light and label stay on top. When it shows on top, it
+        // still lights a window it overlaps, or it would have no light at all there.
+        label.isHidden = true
+        guard let selected, rect(of: selected).intersects(bounds) else { return }
+        let onTop = selected.coveredBy == nil || snapshot != nil
+        let apart = onTop ? showing.filter { !$0.frame.intersects(selected.frame) } : showing
+        light(selected, in: group(outside: union(apart).union(shape(of: selected))))
+        mark(selected)
+        // The grid names the other windows found, and their labels would pile up where windows overlap.
+        var text = selected.title ?? selected.appName
+        if let cover = selected.coveredBy, snapshot == nil { text += "  ·  behind \(cover)" }
+        label.show(text, in: rect(of: selected).intersection(bounds))
+    }
+}
+
+/// The selected window's name, on a white pill at its top left corner.
+private final class LabelView: NSView {
+    private var text = NSAttributedString()
+    /// Room for the pill's shadow.
+    private let margin: CGFloat = 16
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func show(_ string: String, in rect: NSRect) {
         guard !rect.isEmpty else { return }
-        var text = found.title ?? found.appName
-        if let cover = found.coveredBy, snapshot == nil { text += "  ·  behind \(cover)" }
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
-        let label = NSAttributedString(string: text, attributes: [
+        text = NSAttributedString(string: string, attributes: [
             .font: NSFont.systemFont(ofSize: 20, weight: .semibold), .foregroundColor: NSColor.black, .paragraphStyle: paragraph,
         ])
-        let size = label.size()
+        let size = text.size()
         let width = min(ceil(size.width) + 28, max(rect.width - 24, 60))
         let pill = NSRect(x: rect.minX + 12, y: rect.maxY - size.height - 26, width: width, height: size.height + 14)
+        frame = pill.insetBy(dx: -margin, dy: -margin)
+        isHidden = false
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let pill = bounds.insetBy(dx: margin, dy: margin)
         NSGraphicsContext.saveGraphicsState()
         let lift = NSShadow()
         lift.shadowColor = NSColor.black.withAlphaComponent(0.35)
@@ -140,6 +208,6 @@ private final class BeaconView: NSView {
         NSColor.white.withAlphaComponent(0.95).setFill()
         NSBezierPath(roundedRect: pill, xRadius: pill.height / 2, yRadius: pill.height / 2).fill()
         NSGraphicsContext.restoreGraphicsState()
-        label.draw(in: pill.insetBy(dx: 14, dy: 7))
+        text.draw(in: pill.insetBy(dx: 14, dy: 7))
     }
 }

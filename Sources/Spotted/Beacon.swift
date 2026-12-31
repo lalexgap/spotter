@@ -53,7 +53,7 @@ private final class BeaconView: NSView {
         NSColor.black.withAlphaComponent(0.55).setFill()
         bounds.fill()
 
-        // The selected window is drawn last so its outline and label stay on top.
+        // The selected window is drawn last so its light and label stay on top.
         let ordered = matches.filter { $0.id != selectedID } + matches.filter { $0.id == selectedID }
         NSGraphicsContext.current?.compositingOperation = .clear
         for found in ordered where found.coveredBy == nil {
@@ -63,20 +63,37 @@ private final class BeaconView: NSView {
         for found in ordered {
             let isSelected = found.id == selectedID
             let rect = found.frame.offsetBy(dx: -origin.x, dy: -origin.y)
-            let outline = NSBezierPath(roundedRect: rect.insetBy(dx: -2, dy: -2), xRadius: 13, yRadius: 13)
-            outline.lineWidth = isSelected ? 6 : 3
+            let shape = NSBezierPath(roundedRect: rect, xRadius: 12, yRadius: 12)
+            let outline = NSBezierPath(roundedRect: rect.insetBy(dx: -1, dy: -1), xRadius: 13, yRadius: 13)
+            outline.lineWidth = 2
+
+            // Light spills from behind the window onto the dimmed screen: a shadow, in white, of a shape
+            // that is itself clipped away. The selected window is lit brightly, the others found faintly.
+            NSGraphicsContext.saveGraphicsState()
+            let around = NSBezierPath(rect: bounds)
+            around.append(shape)
+            around.windingRule = .evenOdd
+            around.addClip()
+            let glow = NSShadow()
+            glow.shadowColor = NSColor.white.withAlphaComponent(isSelected ? 0.85 : 0.5)
+            glow.shadowBlurRadius = isSelected ? 50 : 18
+            glow.set()
+            NSColor.white.setFill()
+            for _ in 0..<(isSelected ? 2 : 1) { shape.fill() }
+            NSGraphicsContext.restoreGraphicsState()
+
             if isSelected, let snapshot {
                 NSGraphicsContext.saveGraphicsState()
-                NSBezierPath(roundedRect: rect, xRadius: 12, yRadius: 12).addClip()
+                shape.addClip()
                 NSImage(cgImage: snapshot, size: rect.size).draw(in: rect)
                 NSGraphicsContext.restoreGraphicsState()
             } else if found.coveredBy != nil {
-                // Something else is showing here, so tint the spot instead of lighting it up.
-                NSColor.systemYellow.withAlphaComponent(isSelected ? 0.3 : 0.12).setFill()
-                outline.fill()
+                // Something else is showing here, so mark the spot instead of lighting it up.
+                NSColor.white.withAlphaComponent(isSelected ? 0.22 : 0.08).setFill()
+                shape.fill()
                 outline.setLineDash([14, 8], count: 2, phase: 0)
             }
-            NSColor.systemYellow.withAlphaComponent(isSelected ? 1 : 0.6).setStroke()
+            NSColor.white.withAlphaComponent(isSelected ? 0.85 : 0.5).setStroke()
             outline.stroke()
         }
         // The grid names the other windows found, and their labels would pile up where windows overlap.
@@ -97,8 +114,15 @@ private final class BeaconView: NSView {
         let size = label.size()
         let width = min(ceil(size.width) + 28, max(rect.width - 24, 60))
         let pill = NSRect(x: rect.minX + 12, y: rect.maxY - size.height - 26, width: width, height: size.height + 14)
-        NSColor.systemYellow.setFill()
+        NSGraphicsContext.saveGraphicsState()
+        let lift = NSShadow()
+        lift.shadowColor = NSColor.black.withAlphaComponent(0.35)
+        lift.shadowBlurRadius = 10
+        lift.shadowOffset = NSSize(width: 0, height: -2)
+        lift.set()
+        NSColor.white.withAlphaComponent(0.95).setFill()
         NSBezierPath(roundedRect: pill, xRadius: pill.height / 2, yRadius: pill.height / 2).fill()
+        NSGraphicsContext.restoreGraphicsState()
         label.draw(in: pill.insetBy(dx: 14, dy: 7))
     }
 }

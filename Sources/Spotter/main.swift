@@ -84,10 +84,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setup.shortcutTried()
     }
 
-    @objc private func switchWindows() { switcher.step(1) }
+    @objc private func switchWindows() {
+        switcher.step(1)
+        setup.shortcutTried()
+    }
 
     private func stepSwitcher(_ by: Int) {
         switcher.step(by, holding: switching.shortcut?.flags.intersection([.control, .option, .command]) ?? [])
+        setup.shortcutTried()
     }
 
     @objc func showSetup() { setup.show() }
@@ -155,6 +159,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let shortcut { registered = command.hotKey.register(shortcut) } else { command.hotKey.unregister() }
         command.item.title = command.title + (shortcut.map { " (\($0.label)\(registered ? "" : " is taken"))" } ?? "")
         if command === find, let shortcut { setup.shortcut = (shortcut.label, !registered) }
+        // Setup teaches the one for stepping only while pressing it works.
+        if command === switching { setup.stepShortcut = registered ? shortcut?.label : nil }
 
         let (finding, stepping) = command === find ? (shortcut, switching.shortcut) : (find.shortcut, shortcut)
         guard let stepping else { return registered }

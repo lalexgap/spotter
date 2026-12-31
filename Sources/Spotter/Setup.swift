@@ -12,6 +12,7 @@ final class Setup: NSObject, NSWindowDelegate {
         var active: Permission?
         var shortcut: String
         var shortcutIsTaken: Bool
+        var stepShortcut: String?
         var tried: Bool
     }
 
@@ -31,6 +32,8 @@ final class Setup: NSObject, NSWindowDelegate {
     private var askedAboutPicker = false
 
     var shortcut = (label: Shortcut.find.label, isTaken: false) { didSet { refresh() } }
+    /// The shortcut for stepping through windows, while it is on and no other app has it.
+    var stepShortcut: String? { didSet { refresh() } }
 
     /// True once the user closes setup. Until then it opens by itself at launch,
     /// which is how it comes back when macOS quits and reopens the app in the middle of it.
@@ -61,7 +64,7 @@ final class Setup: NSObject, NSWindowDelegate {
         panel.orderFrontRegardless()
     }
 
-    /// Opening the switcher to find a window, by any route, completes the last step.
+    /// Opening the switcher, by any route, completes the last step.
     func shortcutTried() {
         tried = true
         refresh()
@@ -90,7 +93,7 @@ final class Setup: NSObject, NSWindowDelegate {
 
     private func refresh(evenIfHidden: Bool = false) {
         guard panel.isVisible || evenIfHidden else { return }
-        var state = State(shortcut: shortcut.label, shortcutIsTaken: shortcut.isTaken, tried: tried)
+        var state = State(shortcut: shortcut.label, shortcutIsTaken: shortcut.isTaken, stepShortcut: stepShortcut, tried: tried)
         let missing = [state.access ? nil : Permission.access, state.snapshot ? nil : .snapshot].compactMap { $0 }
         state.active = missing.first { $0 == chosen } ?? missing.first
         if state.snapshot && !askedAboutPicker {
@@ -134,8 +137,8 @@ final class Setup: NSObject, NSWindowDelegate {
             row(done: state.tried && !state.shortcutIsTaken, title: "Shortcut",
                 detail: state.shortcutIsTaken
                     ? "Another app is using **\(state.shortcut)**. Choose a different shortcut."
-                    : state.tried ? "Press **\(state.shortcut)** anywhere to find a window."
-                    : "Press **\(state.shortcut)** anywhere to find a window. Try it now.",
+                    : (state.stepShortcut.map { "Hold **\($0)** to step through windows, or press **\(state.shortcut)** to find one by typing." }
+                        ?? "Press **\(state.shortcut)** anywhere to find a window.") + (state.tried ? "" : " Try it now."),
                 button: change),
             footer,
         ])

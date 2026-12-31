@@ -15,7 +15,7 @@ fi
 rm -rf "$APP.new"
 cp -R build/Spotter.app "$APP.new"
 # Found by where it runs from, not by name, so that the other Spotter is left running.
-HERE=$(printf '%s' "$PWD" | sed 's/[][\.*^$+?(){}|]/\\&/g')
+HERE=$(pwd -P | sed 's/[][\.*^$+?(){}|]/\\&/g')
 RUNNING="^($APP|$HERE/build/Spotter.app)/"
 pkill -f "$RUNNING" || true
 for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -f "$RUNNING" >/dev/null || break; sleep 0.3; done

@@ -81,15 +81,16 @@ final class HotKey {
     }
 }
 
-/// Asks for a new shortcut and returns the one pressed, or nil if the user cancels.
+/// Asks for a new shortcut. The answer is nil if the user cancels, and holds nil if they want no shortcut.
 enum ShortcutPrompt {
-    static func run(current: Shortcut) -> Shortcut? {
+    static func run(current: Shortcut?, canTurnOff: Bool) -> Shortcut?? {
         let alert = NSAlert()
         alert.messageText = "Press a new shortcut"
         alert.informativeText = "Include Control, Option or Command. If nothing happens when you press it, another app is using it."
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Cancel")
-        let shown = NSTextField(labelWithString: current.label)
+        if canTurnOff, current != nil { alert.addButton(withTitle: "Turn Off Shortcut") }
+        let shown = NSTextField(labelWithString: current?.label ?? "Off")
         shown.font = .systemFont(ofSize: 28, weight: .medium)
         shown.alignment = .center
         shown.frame = NSRect(x: 0, y: 0, width: 230, height: 40)
@@ -103,7 +104,11 @@ enum ShortcutPrompt {
             return nil
         }
         defer { monitor.map(NSEvent.removeMonitor) }
-        return alert.runTakingKeys() == .alertFirstButtonReturn ? chosen : nil
+        switch alert.runTakingKeys() {
+        case .alertFirstButtonReturn: return .some(chosen)
+        case .alertThirdButtonReturn: return .some(nil)
+        default: return nil
+        }
     }
 }
 

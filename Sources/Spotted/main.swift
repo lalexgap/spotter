@@ -15,12 +15,14 @@ private final class Command {
         hotKey = HotKey(action: action)
     }
 
-    var shortcut: Shortcut {
+    /// Nil when the user turned it off, which is saved as empty data to tell it from never having chosen.
+    var shortcut: Shortcut? {
         get {
-            UserDefaults.standard.data(forKey: savedAs)
-                .flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? standard
+            let saved = UserDefaults.standard.data(forKey: savedAs)
+            if saved?.isEmpty == true { return nil }
+            return saved.flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? standard
         }
-        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: savedAs) }
+        set { UserDefaults.standard.set(newValue.flatMap { try? JSONEncoder().encode($0) } ?? Data(), forKey: savedAs) }
     }
 }
 
@@ -82,7 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func switchWindows() { switcher.step(1) }
 
     private func stepSwitcher(_ by: Int) {
-        switcher.step(by, holding: switching.shortcut.flags.intersection([.control, .option, .command]))
+        switcher.step(by, holding: switching.shortcut?.flags.intersection([.control, .option, .command]) ?? [])
     }
 
     /// The finder's choices count in the switcher's order of use.
@@ -106,10 +108,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for each in [find, switching] { each.hotKey.unregister() }
         back.unregister()
         let previous = command.shortcut
-        let chosen = ShortcutPrompt.run(current: previous)
+        // Only the switcher's can be turned off. The finder's is what setup teaches.
+        let answer = ShortcutPrompt.run(current: previous, canTurnOff: command === switching)
         // The others first, so choosing one of theirs counts as taken.
         for other in [find, switching] where other !== command { use(other.shortcut, for: other) }
-        guard let chosen else {
+        guard let chosen = answer else {
             use(previous, for: command)
             return
         }
@@ -118,25 +121,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             use(previous, for: command)
             let alert = NSAlert()
-            alert.messageText = "\(chosen.label) is taken"
-            alert.informativeText = "Something else is using it. Your shortcut is still \(previous.label)."
+            alert.messageText = "\(chosen?.label ?? "") is taken"
+            alert.informativeText = "Something else is using it. Your shortcut is still \(previous?.label ?? "off")."
             _ = alert.runTakingKeys()
         }
     }
 
     @discardableResult
-    private func use(_ shortcut: Shortcut, for command: Command) -> Bool {
+    private func use(_ shortcut: Shortcut?, for command: Command) -> Bool {
         // Let go of first, so the backward shortcut never stands in the way of one the user chose.
         back.unregister()
-        let registered = command.hotKey.register(shortcut)
-        command.item.title = "\(command.title) (\(shortcut.label)\(registered ? "" : " is taken"))"
-        if command === find { setup.shortcut = (shortcut.label, !registered) }
+        var registered = true
+        if let shortcut { registered = command.hotKey.register(shortcut) } else { command.hotKey.unregister() }
+        command.item.title = command.title + (shortcut.map { " (\($0.label)\(registered ? "" : " is taken"))" } ?? "")
+        if command === find, let shortcut { setup.shortcut = (shortcut.label, !registered) }
 
         let (finding, stepping) = command === find ? (shortcut, switching.shortcut) : (find.shortcut, shortcut)
+        guard let stepping else { return registered }
         let backward = Shortcut(keyCode: stepping.keyCode, modifiers: stepping.modifiers | NSEvent.ModifierFlags.shift.rawValue,
                                 key: stepping.key)
         // No backward shortcut when Shift is already part of the switching one, or when the finder's is that combination.
-        if backward.modifiers != stepping.modifiers, (backward.keyCode, backward.modifiers) != (finding.keyCode, finding.modifiers) {
+        if backward.modifiers != stepping.modifiers,
+           finding?.keyCode != backward.keyCode || finding?.modifiers != backward.modifiers {
             back.register(backward)
         }
         return registered

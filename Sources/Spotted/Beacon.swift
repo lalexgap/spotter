@@ -55,25 +55,31 @@ private final class BeaconView: NSView {
 
         // The selected window is drawn last so its light and label stay on top.
         let ordered = matches.filter { $0.id != selectedID } + matches.filter { $0.id == selectedID }
-        NSGraphicsContext.current?.compositingOperation = .clear
-        for found in ordered where found.coveredBy == nil {
-            NSBezierPath(roundedRect: found.frame.offsetBy(dx: -origin.x, dy: -origin.y), xRadius: 12, yRadius: 12).fill()
+        func path(of found: FoundWindow) -> NSBezierPath {
+            NSBezierPath(roundedRect: found.frame.offsetBy(dx: -origin.x, dy: -origin.y), xRadius: 12, yRadius: 12)
         }
+        NSGraphicsContext.current?.compositingOperation = .clear
+        for found in ordered where found.coveredBy == nil { path(of: found).fill() }
         NSGraphicsContext.current?.compositingOperation = .sourceOver
         for found in ordered {
             let isSelected = found.id == selectedID
             let rect = found.frame.offsetBy(dx: -origin.x, dy: -origin.y)
-            let shape = NSBezierPath(roundedRect: rect, xRadius: 12, yRadius: 12)
+            // A window on another monitor lights that one only, or the light would say it is here.
+            guard rect.intersects(bounds) else { continue }
+            let shape = path(of: found)
             let outline = NSBezierPath(roundedRect: rect.insetBy(dx: -1, dy: -1), xRadius: 13, yRadius: 13)
             outline.lineWidth = 2
 
             // Light spills from behind the window onto the dimmed screen: a shadow, in white, of a shape
             // that is itself clipped away. The selected window is lit brightly, the others found faintly.
+            // It stays off the other windows that show through, or it would white out their edges.
             NSGraphicsContext.saveGraphicsState()
-            let around = NSBezierPath(rect: bounds)
-            around.append(shape)
-            around.windingRule = .evenOdd
-            around.addClip()
+            for other in ordered where other.id == found.id || other.coveredBy == nil {
+                let around = NSBezierPath(rect: bounds)
+                around.append(path(of: other))
+                around.windingRule = .evenOdd
+                around.addClip()
+            }
             let glow = NSShadow()
             glow.shadowColor = NSColor.white.withAlphaComponent(isSelected ? 0.85 : 0.5)
             glow.shadowBlurRadius = isSelected ? 50 : 18

@@ -96,12 +96,12 @@ final class Switcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     /// keeps the result, so the first opening after several apps had started froze for a moment.
     private static func drawIconsAhead(of apps: [NSRunningApplication]) {
         let apps = apps.filter { $0.activationPolicy == .regular }
-        let scales = Set(NSScreen.screens.map(\.backingScaleFactor))
         DispatchQueue.global(qos: .utility).async {
             // macOS keeps one drawing for each size an icon comes in. These three are the ones the grid's
-            // icons use: 16 points beside the title, and 50 to 96 points in place of a picture.
+            // icons use: 16 points beside the title, and 50 to 96 points in place of a picture. Both scales,
+            // because a monitor of the other kind may be plugged in later.
             for icon in apps.compactMap(\.icon) {
-                for scale in scales {
+                for scale in [1, 2] as [CGFloat] {
                     for side in [16, 64, 128] as [CGFloat] {
                         guard let bitmap = NSBitmapImageRep(
                             bitmapDataPlanes: nil, pixelsWide: Int(side * scale), pixelsHigh: Int(side * scale), bitsPerSample: 8,

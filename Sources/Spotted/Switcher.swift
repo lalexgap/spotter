@@ -84,6 +84,39 @@ final class Switcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         // be stacked as before. Watching for clicks takes no permission.
         NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] _ in self?.noteOrderSoon() }
         noteOrder()
+
+        Self.drawIconsAhead(of: NSWorkspace.shared.runningApplications)
+        workspace.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+            Self.drawIconsAhead(of: [app])
+        }
+    }
+
+    /// Draws the apps' icons out of sight. macOS takes 7 to 20 ms to draw an app's icon the first time and
+    /// keeps the result, so the first opening after several apps had started froze for a moment.
+    private static func drawIconsAhead(of apps: [NSRunningApplication]) {
+        let apps = apps.filter { $0.activationPolicy == .regular }
+        DispatchQueue.global(qos: .utility).async {
+            // macOS keeps one drawing for each size an icon comes in. These three are the ones the grid's
+            // icons use: 16 points beside the title, and 50 to 96 points in place of a picture. Both scales,
+            // because a monitor of the other kind may be plugged in later.
+            for icon in apps.compactMap(\.icon) {
+                for scale in [1, 2] as [CGFloat] {
+                    for side in [16, 64, 128] as [CGFloat] {
+                        guard let bitmap = NSBitmapImageRep(
+                            bitmapDataPlanes: nil, pixelsWide: Int(side * scale), pixelsHigh: Int(side * scale), bitsPerSample: 8,
+                            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0,
+                            bitsPerPixel: 0) else { continue }
+                        bitmap.size = NSSize(width: side, height: side)
+                        guard let context = NSGraphicsContext(bitmapImageRep: bitmap) else { continue }
+                        NSGraphicsContext.saveGraphicsState()
+                        NSGraphicsContext.current = context
+                        icon.draw(in: NSRect(x: 0, y: 0, width: side, height: side))
+                        NSGraphicsContext.restoreGraphicsState()
+                    }
+                }
+            }
+        }
     }
 
     static func roundedMask(radius: CGFloat) -> NSImage {

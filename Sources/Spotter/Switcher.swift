@@ -467,6 +467,8 @@ private final class GridView: NSView {
             fitting = max(1, Int((space.height - 2 * Self.edge - Self.queryHeight - Self.footHeight) / cell.height))
             width -= 20
         } while needed > fitting && width >= 120
+        // When they all fit, the rows share them evenly, so the last row isn't one window on its own.
+        if needed > 0, needed <= fitting { columns = (cells + needed - 1) / needed }
         rows = min(needed, fitting)
         firstRow = 0
         scrolled = 0

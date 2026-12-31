@@ -30,7 +30,6 @@ enum WindowAccess {
     private static let browsers = chromiums + ["com.apple.Safari"] + firefoxes
     private static let chromiums = ["com.google.Chrome", "org.chromium.Chromium", "com.brave.Browser", "com.microsoft.edgemac"]
     private static let firefoxes = ["org.mozilla.firefox", "org.mozilla.nightly"]
-    private static var askedForTabs: Set<pid_t> = []
 
     static var isAllowed: Bool { AXIsProcessTrusted() }
 
@@ -60,9 +59,9 @@ enum WindowAccess {
             let (pid, windows) = apps[index]
             let app = AXUIElementCreateApplication(pid)
             let bundleID = windows.first?.app.bundleIdentifier ?? ""
-            if firefoxes.contains(where: bundleID.hasPrefix), lock.withLock({ askedForTabs.insert(pid).inserted }) {
-                // Firefox describes its tabs only once a screen reader shows up, which setting this announces.
-                // It answers "not implemented" and has them ready a moment later.
+            if firefoxes.contains(where: bundleID.hasPrefix) {
+                // Firefox describes its tabs only while a screen reader is around, which setting this announces.
+                // It answers "not implemented" all the same. Asked each time, because other apps turn it back off.
                 AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
             }
             let isBrowser = browsers.contains { bundleID.hasPrefix($0) }

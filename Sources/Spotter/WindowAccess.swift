@@ -217,12 +217,20 @@ enum WindowAccess {
     }
 
     /// Sends the window the press and release that macOS sends when it is clicked into focus.
+    /// The event's layout is the one yabai found (MIT, Copyright (c) 2019 Åsmund Vikane; see THIRD_PARTY_NOTICES.md).
     private static func makeKey(_ id: CGWindowID, in process: inout ProcessSerialNumber) {
-        var event = [UInt8](repeating: 0, count: 0xf8)
+        // The event declares 0xf8 bytes. macOS 14.7.4 and later can read a little past them, so the buffer is longer.
+        var event = [UInt8](repeating: 0, count: 0x100)
         event[0x04] = 0xf8
         event[0x3a] = 0x10
         withUnsafeBytes(of: id) { event.replaceSubrange(0x3c..<0x40, with: $0) }
-        event.replaceSubrange(0x20..<0x30, with: repeatElement(0xff, count: 0x10))
+        // Where the press lands: on the screen at 0x10, in the window at 0x20. It has to be a real place far from
+        // any window. With no place given, a full-screen window took the press at its top left corner and clicked
+        // whatever control sits there.
+        withUnsafeBytes(of: CGPoint(x: 300_000, y: 300_000)) {
+            event.replaceSubrange(0x10..<0x20, with: $0)
+            event.replaceSubrange(0x20..<0x30, with: $0)
+        }
         for phase: UInt8 in [1, 2] {
             event[0x08] = phase
             _ = postEvent?(&process, &event)

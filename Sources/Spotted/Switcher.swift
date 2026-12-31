@@ -1,12 +1,31 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// Steps through every window, most recently used first, the way Command-Tab steps through apps.
-final class Switcher: NSObject, NSWindowDelegate {
+/// Takes typing without making Spotted the active app.
+final class KeyPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+
+    /// Spotted has no Edit menu to give a text field these.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let edits = ["v": #selector(NSText.paste(_:)), "a": #selector(NSText.selectAll(_:)),
+                     "x": #selector(NSText.cut(_:)), "c": #selector(NSText.copy(_:))]
+        // With Command held, `characters` is the Latin letter on every keyboard layout.
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .command,
+           let edit = edits[event.characters?.lowercased() ?? ""], NSApp.sendAction(edit, to: nil, from: self) { return true }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
+/// Steps through every window, most recently used first, the way Command-Tab steps through apps,
+/// and lights up the selected one where it is.
+final class Switcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     private let panel = KeyPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private let background = NSVisualEffectView()
     private let grid = GridView()
-    /// The windows in the grid: all of them that fit, or the ones the typed text finds.
+    /// Where the search is typed when no key is held. A real text field takes input methods, paste and
+    /// characters that need Option, none of which can be read from keys pressed with the shortcut held.
+    private let field = NSTextField()
+    /// The windows in the grid: all of them, or the ones the typed text finds.
     private var windows: [FoundWindow] = []
     /// Every window, most recently used first.
     private var all: [FoundWindow] = []
@@ -21,6 +40,10 @@ final class Switcher: NSObject, NSWindowDelegate {
     /// How wide a picture each window got since the switcher opened, in pixels.
     private var fresh: [CGWindowID: CGFloat] = [:]
     private var pictureTask: Task<Void, Never>?
+    private let beacon = Beacon()
+    /// Full-size pictures of the windows selected so far, which the beacon shows on top of whatever covers them.
+    private var snapshots: [CGWindowID: CGImage] = [:]
+    private var snapshotTask: Task<Void, Never>?
     /// Window IDs, most recently in front first. macOS only tells the order of the windows that are showing,
     /// so this remembers when the others were last in front.
     private var recent: [CGWindowID] = []
@@ -37,11 +60,21 @@ final class Switcher: NSObject, NSWindowDelegate {
 
         background.material = .menu
         background.state = .active
-        background.maskImage = SearchPanel.roundedMask(radius: 16)
+        background.maskImage = Self.roundedMask(radius: 16)
         panel.contentView = background
         background.addSubview(grid)
         grid.onKey = { [weak self] in self?.key($0) }
         grid.onChoose = { [weak self] in self?.close(switching: true) }
+        grid.onSelect = { [weak self] in self?.light() }
+        field.placeholderString = "Find a window"
+        field.font = .systemFont(ofSize: 20)
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.cell?.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.delegate = self
+        background.addSubview(field)
 
         let workspace = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification] {
@@ -53,6 +86,17 @@ final class Switcher: NSObject, NSWindowDelegate {
         noteOrder()
     }
 
+    static func roundedMask(radius: CGFloat) -> NSImage {
+        let side = radius * 2 + 1
+        let mask = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            return true
+        }
+        mask.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+        mask.resizingMode = .stretch
+        return mask
+    }
+
     /// For a change of window that nothing announces: a click, or this app bringing forward another window
     /// of the app already in front. The window comes forward a moment later, so this looks twice:
     /// soon, before a second click can hide the first, and again for a window that is slow to appear.
@@ -62,8 +106,14 @@ final class Switcher: NSObject, NSWindowDelegate {
         }
     }
 
+    /// Opens to type in, or closes when already open.
+    func toggle() {
+        if isOpen { close(switching: false) } else { step(1) }
+    }
+
     /// Opens on the window used before this one, or moves along when already open.
-    /// Letting go of the `holding` keys switches. With none, the switcher waits for Return or a click.
+    /// Letting go of the `holding` keys switches. With none, the switcher waits for Return or a click,
+    /// and shows where to type from the start.
     func step(_ by: Int, holding modifiers: NSEvent.ModifierFlags = []) {
         guard !isOpen else { return move(by) }
         WindowAccess.stopRetrying()
@@ -74,11 +124,14 @@ final class Switcher: NSObject, NSWindowDelegate {
         all = found.enumerated()
             .sorted { (rank[$0.element.id] ?? .max, $0.offset) < (rank[$1.element.id] ?? .max, $1.offset) }
             .map(\.element)
-        guard !all.isEmpty, let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
+        // With nothing to step through there is still something to say to someone who came to search.
+        guard !all.isEmpty || modifiers.isEmpty, let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
             ?? NSScreen.screens.first else { return }
         isOpen = true
         query = ""
         held = modifiers
+        field.stringValue = ""
+        field.isHidden = !modifiers.isEmpty
         fresh = [:]
         self.screen = screen
         layOut()
@@ -101,19 +154,23 @@ final class Switcher: NSObject, NSWindowDelegate {
     /// Where the window used before this one is in the full grid.
     private var previous: Int {
         // The first window is the one in use, unless the app in front has no window showing.
-        let isInUse = windows[0].place == .visible && windows[0].app == NSWorkspace.shared.frontmostApplication
-        return isInUse && windows.count > 1 ? 1 : 0
+        guard windows.count > 1 else { return 0 }
+        return windows[0].place == .visible && windows[0].app == NSWorkspace.shared.frontmostApplication ? 1 : 0
     }
+
+    /// Spaces alone find nothing in particular.
+    private var isSearching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     private func layOut() {
         guard let screen else { return }
         windows = query.isEmpty ? all : WindowList.search(query, in: all)
         let area = screen.visibleFrame
-        let size = grid.fit(&windows, searchingFor: query.isEmpty ? nil : query,
+        let size = grid.fit(windows, searchingFor: query.isEmpty && !held.isEmpty ? nil : query, typedInField: held.isEmpty,
                             within: NSSize(width: area.width * 0.9, height: area.height * 0.85))
         panel.setFrame(NSRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2, width: size.width, height: size.height),
                        display: true)
         grid.frame = background.bounds
+        field.frame = grid.queryLine.offsetBy(dx: 0, dy: background.bounds.height - grid.queryLine.maxY - grid.queryLine.minY)
     }
 
     /// Typing narrows the grid to the windows and browser tabs it finds. From then on the switcher waits for Return
@@ -123,14 +180,36 @@ final class Switcher: NSObject, NSWindowDelegate {
         release?.invalidate()
         release = nil
         layOut()
-        grid.selected = query.isEmpty ? previous : 0
+        grid.selected = isSearching ? 0 : previous
         takePictures()
     }
 
     private func show() {
         guard isOpen, !panel.isVisible else { return }
         panel.makeKeyAndOrderFront(nil)
-        panel.makeFirstResponder(grid)
+        panel.makeFirstResponder(held.isEmpty ? field : grid)
+        light()
+        grid.announceSelection()
+    }
+
+    /// Dims the screens and lights up the selected window where it is. While searching, the other windows found light up too.
+    private func light() {
+        guard isOpen, panel.isVisible else { return }
+        let selected = windows.indices.contains(grid.selected) ? windows[grid.selected] : nil
+        // A window lights up once, however many of its tabs match.
+        var lit = selected.map { [$0] } ?? []
+        if isSearching {
+            for window in windows where !lit.contains(where: { $0.id == window.id }) { lit.append(window) }
+        }
+        beacon.show(lit, selected: selected, snapshot: selected.flatMap { snapshots[$0.id] })
+
+        snapshotTask?.cancel()
+        guard let selected, snapshots[selected.id] == nil, Snapshot.isAllowed else { return }
+        snapshotTask = Task { @MainActor [weak self] in
+            guard let image = await Snapshot.take(selected), !Task.isCancelled, let self, self.isOpen else { return }
+            self.snapshots[selected.id] = image
+            self.light()
+        }
     }
 
     private func close(switching: Bool) {
@@ -140,6 +219,9 @@ final class Switcher: NSObject, NSWindowDelegate {
         release = nil
         reveal?.cancel()
         pictureTask?.cancel()
+        snapshotTask?.cancel()
+        snapshots = [:]
+        beacon.hide()
         panel.orderOut(nil)
         guard switching, windows.indices.contains(grid.selected) else { return }
         WindowAccess.bringForward(windows[grid.selected])
@@ -153,6 +235,29 @@ final class Switcher: NSObject, NSWindowDelegate {
         grid.selected = (grid.selected + by + windows.count) % windows.count
     }
 
+    private func moveRow(_ by: Int) {
+        let (row, last) = (grid.selected / grid.columns, (windows.count - 1) / grid.columns)
+        guard !windows.isEmpty, (0...last).contains(row + by) else { return }
+        // The last row may be short, and it still has to be reachable from every column.
+        grid.selected = min(grid.selected + by * grid.columns, windows.count - 1)
+    }
+
+    func controlTextDidChange(_ notification: Notification) { search(field.stringValue) }
+
+    /// The field keeps the keys that edit text. Left and Right move around the grid, as they do with a key held.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+        switch command {
+        case #selector(NSResponder.moveRight(_:)), #selector(NSResponder.insertTab(_:)): move(1)
+        case #selector(NSResponder.moveLeft(_:)), #selector(NSResponder.insertBacktab(_:)): move(-1)
+        case #selector(NSResponder.moveDown(_:)): moveRow(1)
+        case #selector(NSResponder.moveUp(_:)): moveRow(-1)
+        case #selector(NSResponder.insertNewline(_:)): if !windows.isEmpty { close(switching: true) }
+        case #selector(NSResponder.cancelOperation(_:)): close(switching: false)
+        default: return false
+        }
+        return true
+    }
+
     private func key(_ event: NSEvent) {
         switch Int(event.keyCode) {
         case kVK_Escape: close(switching: false)
@@ -162,8 +267,8 @@ final class Switcher: NSObject, NSWindowDelegate {
         case kVK_RightArrow: move(1)
         case kVK_LeftArrow: move(-1)
         case kVK_Tab: move(event.modifierFlags.contains(.shift) ? -1 : 1)
-        case kVK_DownArrow where grid.selected + grid.columns < windows.count: grid.selected += grid.columns
-        case kVK_UpArrow where grid.selected >= grid.columns: grid.selected -= grid.columns
+        case kVK_DownArrow: moveRow(1)
+        case kVK_UpArrow: moveRow(-1)
         default:
             // Option is often still held, so the key is read as if it weren't. Arrow and function keys come as
             // characters too, from a range set aside for them.
@@ -243,64 +348,136 @@ final class Switcher: NSObject, NSWindowDelegate {
 /// The windows as a grid of small pictures, each with its app's icon, its title and where it is.
 private final class GridView: NSView {
     private static let edge: CGFloat = 14, inset: CGFloat = 10, textHeight: CGFloat = 44, queryHeight: CGFloat = 36
+    private static let footHeight: CGFloat = 18
 
     var onKey: ((NSEvent) -> Void)?
     var onChoose: (() -> Void)?
+    var onSelect: (() -> Void)?
     var pictures: [CGWindowID: CGImage] = [:] { didSet { needsDisplay = true } }
-    var selected = 0 { didSet { needsDisplay = true } }
+    var selected = 0 {
+        didSet {
+            // Scrolls just far enough to show it.
+            let row = selected / columns
+            firstRow = min(max(firstRow, row - rows + 1), row)
+            needsDisplay = true
+            onSelect?()
+            announceSelection()
+        }
+    }
     private(set) var columns = 1
+    /// How many rows show at once, and which is at the top.
+    private var rows = 1
+    private var firstRow = 0 { didSet { needsDisplay = true } }
+    private var scrolled: CGFloat = 0
     private var windows: [FoundWindow] = []
-    /// What the user typed, shown above the windows it found.
+    /// What the user typed, shown above the windows it found. Empty before they type; nil for no place to type.
     private var query: String?
+    /// The switcher's text field shows the typing, so only room is left for it.
+    private var typedInField = false
+    /// Where the typing shows.
+    var queryLine: NSRect {
+        NSRect(x: Self.edge + Self.inset, y: Self.edge, width: bounds.width - 2 * (Self.edge + Self.inset), height: 26)
+    }
     private var cell = NSSize.zero
 
     override var isFlipped: Bool { true }
-    override var acceptsFirstResponder: Bool { true }
+    /// A click must not take the keyboard away from the text field.
+    override var acceptsFirstResponder: Bool { !typedInField }
 
     /// How wide a window's picture is drawn, at most.
     var pictureWidth: CGFloat { cell.width - 2 * Self.inset }
     private var pictureHeight: CGFloat { pictureWidth * 0.62 }
 
+    private var allRows: Int { (windows.count + columns - 1) / columns }
+    /// The windows on the rows that show.
+    private var showing: Range<Int> { min(firstRow * columns, windows.count)..<min((firstRow + rows) * columns, windows.count) }
+
     /// Lays the windows out, smaller when there are many, and returns the size the grid needs.
-    /// Drops the last windows when even the smallest layout has no room for them.
-    func fit(_ windows: inout [FoundWindow], searchingFor query: String?, within space: NSSize) -> NSSize {
+    /// When even the smallest layout has no room for them all, the rest scroll into view.
+    func fit(_ windows: [FoundWindow], searchingFor query: String?, typedInField: Bool, within space: NSSize) -> NSSize {
         self.query = query
+        self.typedInField = typedInField
+        self.windows = windows
         let top = query == nil ? 0 : Self.queryHeight
-        var width: CGFloat = 240, rows = 1, fitting = 1
+        var width: CGFloat = 240, fitting = 1
         repeat {
             cell.width = width
             cell.height = pictureHeight + Self.textHeight + 2 * Self.inset
             columns = max(1, min(windows.count, Int((space.width - 2 * Self.edge) / cell.width)))
-            rows = (windows.count + columns - 1) / columns
-            fitting = max(1, Int((space.height - 2 * Self.edge - top) / cell.height))
+            fitting = max(1, Int((space.height - 2 * Self.edge - top - Self.footHeight) / cell.height))
             width -= 20
-        } while rows > fitting && width >= 120
-        if rows > fitting {
-            rows = fitting
-            windows = Array(windows.prefix(rows * columns))
-        }
-        self.windows = windows
+        } while allRows > fitting && width >= 120
+        rows = min(allRows, fitting)
+        firstRow = 0
+        scrolled = 0
         needsDisplay = true
-        // While searching, wide enough to read what was typed and tall enough to say that nothing matched.
+        // With a place to type, wide enough to read it and tall enough to say that nothing matched.
         return NSSize(width: max(CGFloat(columns) * cell.width + 2 * Self.edge, query == nil ? 0 : 340),
-                      height: CGFloat(rows) * cell.height + 2 * Self.edge + top + (windows.isEmpty ? 44 : 0))
+                      height: CGFloat(rows) * cell.height + 2 * Self.edge + top + (windows.isEmpty ? 44 : 0)
+                          + (allRows > rows ? Self.footHeight : 0))
     }
 
     private func frame(of index: Int) -> NSRect {
         // Centered, for when a search finds fewer windows than fill the panel's width.
         let left = (bounds.width - CGFloat(columns) * cell.width) / 2
         return NSRect(x: left + CGFloat(index % columns) * cell.width,
-                      y: Self.edge + (query == nil ? 0 : Self.queryHeight) + CGFloat(index / columns) * cell.height,
+                      y: Self.edge + (query == nil ? 0 : Self.queryHeight) + CGFloat(index / columns - firstRow) * cell.height,
                       width: cell.width, height: cell.height)
+    }
+
+    /// Where a window is, as shown under its title.
+    private func place(of window: FoundWindow) -> String {
+        // Most windows sit behind another, so here that says nothing.
+        let place = window.place == .visible ? window.screen.localizedName : window.whereabouts
+        return window.tab == nil ? place : "Tab · \(place)"
+    }
+
+    private func spoken(_ window: FoundWindow) -> String {
+        [window.appName, window.title, place(of: window)].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    private var cells: [NSAccessibilityElement] = []
+
+    /// The keyboard's focus stays where the typing goes, so VoiceOver has to be told which window is selected.
+    /// Announcements are posted on the app, as Apple's header asks.
+    func announceSelection() {
+        guard windows.indices.contains(selected), window?.isVisible == true else { return }
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+            .announcement: spoken(windows[selected]), .priority: NSAccessibilityPriorityLevel.high.rawValue,
+        ])
+    }
+
+    // VoiceOver can't read a drawn grid, so each window showing is described to it.
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .list }
+    override func accessibilityLabel() -> String? { "Windows" }
+    override func accessibilityChildren() -> [Any]? {
+        // Kept, because nothing else holds on to them while VoiceOver reads them.
+        cells = showing.map { index in
+            let frame = window?.convertToScreen(convert(frame(of: index), to: nil)) ?? .zero
+            let cell = NSAccessibilityElement.element(withRole: .staticText, frame: frame, label: spoken(windows[index]),
+                                                      parent: self) as! NSAccessibilityElement
+            cell.setAccessibilitySelected(index == selected)
+            return cell
+        }
+        return cells
     }
 
     override func keyDown(with event: NSEvent) { onKey?(event) }
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        guard let index = windows.indices.first(where: { frame(of: $0).contains(point) }) else { return }
+        guard let index = showing.first(where: { frame(of: $0).contains(point) }) else { return }
         selected = index
         onChoose?()
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        scrolled -= event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : 10)
+        let step = Int(scrolled / cell.height)
+        guard step != 0 else { return }
+        scrolled -= CGFloat(step) * cell.height
+        firstRow = min(max(firstRow + step, 0), allRows - rows)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -310,16 +487,31 @@ private final class GridView: NSView {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
         if let query {
-            let line = NSRect(x: Self.edge + Self.inset, y: Self.edge, width: bounds.width - 2 * (Self.edge + Self.inset), height: 26)
-            query.draw(in: line, withAttributes: [.font: NSFont.systemFont(ofSize: 20), .foregroundColor: NSColor.labelColor,
-                                                  .paragraphStyle: paragraph])
+            if !typedInField {
+                query.draw(in: queryLine, withAttributes: [.font: NSFont.systemFont(ofSize: 20), .foregroundColor: NSColor.labelColor,
+                                                           .paragraphStyle: paragraph])
+            }
             if windows.isEmpty {
-                "No open window matches".draw(
-                    in: line.offsetBy(dx: 0, dy: Self.queryHeight + 6),
-                    withAttributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor])
+                // With neither permission only app names are searched, which someone typing a title can't tell.
+                // Set Up… is the menu item that turns them on.
+                let searchesTitles = WindowAccess.isAllowed || Snapshot.isAllowed
+                let text = query.trimmingCharacters(in: .whitespaces).isEmpty ? "No windows are open"
+                    : searchesTitles ? "No open window matches" : "No app matches. Titles need Set Up…"
+                text.draw(in: queryLine.offsetBy(dx: 0, dy: Self.queryHeight + 6),
+                          withAttributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor])
             }
         }
-        for (index, window) in windows.enumerated() {
+        if allRows > rows {
+            let (above, below) = (showing.lowerBound, windows.count - showing.upperBound)
+            let centered = NSMutableParagraphStyle()
+            centered.alignment = .center
+            [above > 0 ? "\(above) above" : nil, below > 0 ? "\(below) more below" : nil].compactMap { $0 }.joined(separator: "  ·  ").draw(
+                in: NSRect(x: 0, y: bounds.maxY - Self.edge - Self.footHeight + 6, width: bounds.width, height: 14),
+                withAttributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor,
+                                 .paragraphStyle: centered])
+        }
+        for index in showing {
+            let window = windows[index]
             let frame = frame(of: index)
             if index == selected {
                 let highlight = NSBezierPath(roundedRect: frame.insetBy(dx: 2, dy: 2), xRadius: 12, yRadius: 12)
@@ -358,9 +550,7 @@ private final class GridView: NSView {
                 in: NSRect(x: text.minX + 22, y: text.minY, width: text.width - 22, height: 17),
                 withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.labelColor,
                                  .paragraphStyle: paragraph])
-            // Most windows sit behind another, so here that says nothing.
-            let place = window.place == .visible ? window.screen.localizedName : window.whereabouts
-            (window.tab == nil ? place : "Tab · \(place)").draw(
+            place(of: window).draw(
                 in: NSRect(x: text.minX + 22, y: text.minY + 19, width: text.width - 22, height: 15),
                 withAttributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor,
                                  .paragraphStyle: paragraph])

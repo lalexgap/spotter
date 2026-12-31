@@ -35,7 +35,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     /// The switching shortcut with Shift added, which steps backward.
     private lazy var back = HotKey { [weak self] in self?.stepSwitcher(-1) }
-    private lazy var search = SearchPanel()
     private let switcher = Switcher()
     private let setup = Setup()
     private let atLogin = NSMenuItem(title: "Open at Login", action: #selector(toggleAtLogin), keyEquivalent: "")
@@ -73,26 +72,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !Setup.wasSeen { showSetup() }
     }
 
-    /// Opening the app again also opens the finder.
+    /// Opening the app again also opens the switcher.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         findWindow()
         return false
     }
 
+    /// With no key held, the switcher stays open to type in until a window is chosen.
     @objc func findWindow() {
-        search.toggle()
-        setup.finderOpened()
+        switcher.toggle()
+        setup.shortcutTried()
     }
 
-    /// From the menu no key is held, so the switcher stays open until a window is chosen.
     @objc private func switchWindows() { switcher.step(1) }
 
     private func stepSwitcher(_ by: Int) {
         switcher.step(by, holding: switching.shortcut?.flags.intersection([.control, .option, .command]) ?? [])
     }
-
-    /// The finder's choices count in the switcher's order of use.
-    func windowBroughtForward() { switcher.noteOrderSoon() }
 
     @objc func showSetup() { setup.show() }
 
@@ -132,7 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for each in [find, switching] { each.hotKey.unregister() }
         back.unregister()
         let previous = command.shortcut
-        // Only the switcher's can be turned off. The finder's is what setup teaches.
+        // Only the one for stepping can be turned off. The one for finding is what setup teaches.
         let answer = ShortcutPrompt.run(current: previous, canTurnOff: command === switching)
         // The others first, so choosing one of theirs counts as taken.
         for other in [find, switching] where other !== command { use(other.shortcut, for: other) }
@@ -164,7 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let stepping else { return registered }
         let backward = Shortcut(keyCode: stepping.keyCode, modifiers: stepping.modifiers | NSEvent.ModifierFlags.shift.rawValue,
                                 key: stepping.key)
-        // No backward shortcut when Shift is already part of the switching one, or when the finder's is that combination.
+        // No backward shortcut when Shift is already part of the switching one, or when the one for finding is that combination.
         if backward.modifiers != stepping.modifiers,
            finding?.keyCode != backward.keyCode || finding?.modifiers != backward.modifiers {
             back.register(backward)

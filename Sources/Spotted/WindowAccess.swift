@@ -26,7 +26,7 @@ enum WindowAccess {
         let tabs: [FoundWindow.Tab]
     }
 
-    /// Tab strips are read only in these apps, matched by the start of the bundle ID, to keep opening the finder fast.
+    /// Tab strips are read only in these apps, matched by the start of the bundle ID, to keep opening the switcher fast.
     private static let browsers = chromiums + ["com.apple.Safari"] + firefoxes
     private static let chromiums = ["com.google.Chrome", "org.chromium.Chromium", "com.brave.Browser", "com.microsoft.edgemac"]
     private static let firefoxes = ["org.mozilla.firefox", "org.mozilla.nightly"]
@@ -47,14 +47,14 @@ enum WindowAccess {
     static func entries(for windows: [FoundWindow]) -> (entries: [CGWindowID: Entry], answered: Set<pid_t>) {
         guard isAllowed else { return ([:], []) }
         // Set on the system-wide element, the timeout holds for every element of every app,
-        // so a slow app costs the finder this long at most per question.
+        // so a slow app costs the switcher this long at most per question.
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.3)
         let apps = Array(Dictionary(grouping: windows, by: \.app.processIdentifier))
         let remembered = known
         let lock = NSLock()
         var entries: [CGWindowID: Entry] = [:]
         var answered: Set<pid_t> = []
-        // In parallel with a short timeout, so one frozen app can't hold up the finder.
+        // In parallel with a short timeout, so one frozen app can't hold up the switcher.
         DispatchQueue.concurrentPerform(iterations: apps.count) { index in
             let (pid, windows) = apps[index]
             let app = AXUIElementCreateApplication(pid)
@@ -74,7 +74,7 @@ enum WindowAccess {
                 var id: CGWindowID = 0
                 if windowID(of: element, &id) == .success { elements[id] = element }
             }
-            // A browser that answers slowly, though within its patience, still can't hold the finder up for long.
+            // A browser that answers slowly, though within its patience, still can't hold the switcher up for long.
             let deadline = Date().addingTimeInterval(0.5)
             for (id, element) in elements {
                 let found = values([kAXTitleAttribute, kAXMinimizedAttribute, kAXSubroleAttribute], of: element)

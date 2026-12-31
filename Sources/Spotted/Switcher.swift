@@ -559,7 +559,7 @@ private final class GridView: NSView {
             // With a key held there is no text field, so this also says that typing works.
             (query.isEmpty ? "Type to find a window" : query).draw(in: queryLine, withAttributes: [
                 .font: NSFont.systemFont(ofSize: 20), .paragraphStyle: paragraph,
-                .foregroundColor: query.isEmpty ? NSColor.tertiaryLabelColor : NSColor.labelColor,
+                .foregroundColor: query.isEmpty ? NSColor.secondaryLabelColor : NSColor.labelColor,
             ])
         }
         if windows.isEmpty {

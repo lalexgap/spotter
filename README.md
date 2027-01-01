@@ -1,6 +1,6 @@
 # Spotter
 
-See every open window on your Mac, and where it is.
+See every window on your Mac, and where it is.
 
 ![The switcher on a laptop, and the selected window lit up on a second monitor](docs/spotter.jpg)
 

@@ -1,0 +1,46 @@
+# Builds the universal app on every pull request. When a version tag such as v1.0 is pushed,
+# it also publishes a release with that build attached as Spotter.zip. The tag must be "v" plus
+# the version in Info.plist, and the release becomes the one the README's download command fetches.
+name: Build
+on:
+  pull_request:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Check that the tag matches the app's version
+        if: github.ref_type == 'tag'
+        run: '[ "$GITHUB_REF_NAME" = "v$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" Info.plist)" ]'
+      - run: xcodebuild -version
+      - run: ./build.sh --universal
+      - name: Check that both architectures are in the app
+        run: |
+          archs=$(lipo -archs build/Spotter.app/Contents/MacOS/Spotter)
+          echo "$archs"
+          [[ "$archs" == *arm64* && "$archs" == *x86_64* ]]
+      - run: ditto -c -k --keepParent build/Spotter.app Spotter.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Spotter
+          path: Spotter.zip
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: Spotter
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" Spotter.zip --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Spotter ${GITHUB_REF_NAME#v}" \
+            --notes "Install steps are in the [README](https://github.com/$GITHUB_REPOSITORY#install)."

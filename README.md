@@ -4,7 +4,7 @@ See every open window on your Mac, and where it is.
 
 ![The switcher on a laptop, and the selected window lit up on a second monitor](docs/spotter.jpg)
 
-Spotter is a Mac menu bar app for when a window has gone missing. Press a shortcut for a picture of every open window, type a few letters of an app's name, a window's title or a browser tab's title, and the window you want lights up on whichever monitor it is on. Return brings it forward.
+Spotter is a free Mac menu bar app for when a window has gone missing. Press a shortcut for a picture of every open window, type a few letters of an app's name, a window's title or a browser tab's title, and the window you want lights up on whichever monitor it is on. Return brings it forward.
 
 It also steps through windows the way Command-Tab steps through apps, including minimized windows and windows on other desktops.
 

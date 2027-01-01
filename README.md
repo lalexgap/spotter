@@ -25,10 +25,12 @@ You need macOS 14 or later and Xcode's Command Line Tools. If the tools are miss
 Without the tools, this fetches the app from the [latest release](https://github.com/lalexgap/spotter/releases/latest), puts it in Applications and opens it:
 
 ```sh
-curl -fsSL https://github.com/lalexgap/spotter/releases/latest/download/Spotter.zip -o /tmp/Spotter.zip && ditto -x -k /tmp/Spotter.zip /tmp && mv /tmp/Spotter.app /Applications/ && open /Applications/Spotter.app
+D=$(mktemp -d) && curl -fsSL https://github.com/lalexgap/spotter/releases/latest/download/Spotter.zip -o "$D/Spotter.zip" && ditto -x -k "$D/Spotter.zip" "$D" && mv "$D/Spotter.app" /Applications/ && open /Applications/Spotter.app
 ```
 
-Spotter isn't signed with an Apple Developer ID. If you download the zip in a browser instead, macOS refuses to open the app the first time. Click Done on the warning, open System Settings, choose Privacy & Security, scroll to Security, click Open Anyway, and enter your Mac password. The Terminal command skips all that.
+It needs an administrator account, and it stops with an error from `mv` if an app named Spotter is already in Applications.
+
+Spotter isn't signed with an Apple Developer ID. If you download the zip in a browser instead, unzip it and move Spotter to Applications. macOS then refuses to open it the first time. Click Done on the warning, open System Settings, choose Privacy & Security, scroll to Security, click Open Anyway, and enter your Mac password. The Terminal command skips all that.
 
 ## Use it
 
@@ -67,7 +69,14 @@ Spotter makes no network connections. The pictures of your windows are held in m
 
 To update, run `git pull && ./install.sh` in the folder you cloned. macOS ties a permission to one exact build, so each install clears both permissions and setup asks for them again.
 
-If you installed the download, quit Spotter from its menu, delete it from Applications, run `tccutil reset All com.lalexgap.spotter` to clear the old permissions, and run the download command again.
+If you installed the download, quit Spotter from its menu and run these, which clear the old permissions and make setup open again:
+
+```sh
+tccutil reset All com.lalexgap.spotter
+defaults delete com.lalexgap.spotter setupSeen
+```
+
+Then delete Spotter from Applications and run the download command again.
 
 To uninstall, turn off Open at Login, quit Spotter from its menu, and run these to clear its permissions and what it saved:
 

@@ -98,7 +98,7 @@ Then delete Spotter from Applications, and the folder you cloned.
 
 ## Build from source
 
-`./build.sh` makes `build/Spotter.app` without installing it, and `./build.sh --universal` makes the release download, which runs on Apple silicon and Intel and needs Xcode to build. It is a Swift package with no dependencies and no Xcode project. The icon is drawn by `make-icon.swift`; run `swift make-icon.swift` to rewrite `AppIcon.icns` after changing it.
+`./build.sh` makes `build/Spotter.app` without installing it, and `./build.sh --universal` makes the release download, which runs on Apple silicon and Intel and needs Xcode to build. GitHub Actions builds each release's `Spotter.zip` from its tag. It is a Swift package with no dependencies and no Xcode project. The icon is drawn by `make-icon.swift`; run `swift make-icon.swift` to rewrite `AppIcon.icns` after changing it.
 
 ## License
 

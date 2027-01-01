@@ -1,0 +1,42 @@
+# Builds the universal app on every pull request. When a version tag such as v1.0 is pushed,
+# it also publishes a release with that build attached as Spotter.zip.
+name: Build
+on:
+  pull_request:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: xcodebuild -version
+      - run: ./build.sh --universal
+      - name: Check that both architectures are in the app
+        run: |
+          archs=$(lipo -archs build/Spotter.app/Contents/MacOS/Spotter)
+          echo "$archs"
+          [[ "$archs" == *arm64* && "$archs" == *x86_64* ]]
+      - run: ditto -c -k --keepParent build/Spotter.app Spotter.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Spotter
+          path: Spotter.zip
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Spotter
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" Spotter.zip --repo "$GITHUB_REPOSITORY" \
+            --title "Spotter ${GITHUB_REF_NAME#v}" \
+            --notes "Install steps are in the [README](https://github.com/$GITHUB_REPOSITORY#install)."

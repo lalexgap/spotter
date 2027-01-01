@@ -1,6 +1,6 @@
 # Spotter
 
-A free Mac app that lights up the window you lost.
+See every open window on your Mac, and where it is.
 
 ![The switcher on a laptop, and the selected window lit up on a second monitor](docs/spotter.jpg)
 
